@@ -137,14 +137,117 @@ regex hits were `.catch(function(){})` payload *strings* inside js-deobfuscate).
 
 ## 4. Tier 2 — the 108 selectable tools
 
-_(Filled in when the Tier-2 fan-out completes; per-category tables + per-tool verdicts below.)_
+8 categories, one verify agent (external-oracle known-answers) + one Opus reviewer each; every
+reviewer `rerunConfirmed=true`, `independenceOk=true`, and re-ran ≥3 tools itself. **networkCalls `[]`
+on every tool run** (except where a tool's job is to fetch — see web-source).
 
-<!-- TIER2_RESULTS -->
+**Totals: 102 OK_PROVEN · 2 KO · 4 NON_VERIFIABLE (108 tools).**
+
+| Category | OK | KO | NON_VERIFIABLE | Oracle used (external) |
+| --- | --- | --- | --- | --- |
+| encoding-1 (bases/numeric, 13) | 13 | 0 | 0 | Python stdlib + RFC/spec vectors (base58 Bitcoin, base45 RFC 9285, base91 Henke, Z85, bubblebabble) |
+| encoding-2 (charcode/text, 12) | 11 | **1** | 0 | python urllib/quopri/binascii/punycode(RFC 3492), ITU Morse, NATO, multitap |
+| crypto-classical (17) | 16 | 0 | 1 | published vectors (Vigenère ATTACKATDAWN→LXFOPVEFRNHR, Enigma→BDZGO, Playfair, Bifid FLEEATONCE, Hill) |
+| crypto-modern (11) | 11 | 0 | 0 | coreutils/openssl digests + Keccak/BLAKE3/Whirlpool vectors; textbook RSA; AES via openssl; HS256 JWT |
+| stego-image-1 (11) | 9 | **1** | 1 | own PIL/numpy LSB encoder, piexif metadata, hand XOR |
+| stego-image-2 + text (13) | 12 | 0 | 1 | python `qrcode`, hand PNG-chunk parser, independent R-LSB extract, EAN-13 check digit |
+| forensics-1 (10) | 10 | 0 | 0 | `file`, md5/sha, `unzip`, python `sqlite3`, hand-built PDF |
+| forensics-2 + audio + misc (21) | 20 | 0 | 1 | `readelf`, python ZipCrypto keys, BF "Hello World", DTMF/Morse synth, unix-ts |
+
+### Tier-2 defects (KO)
+| ID | Sev | Tool | Finding |
+| --- | --- | --- | --- |
+| T2-AUTODECODE | **P2** | `auto-decode` | ROT13 of a bare flag (`SGS{…}`) is missed: the brace-bearing ciphertext scores as flag-shaped (88.7) and no ROT13 candidate outranks it. base64/hex/url/multilayer all work. Same root cause as F-ROT13. |
+| T2-STEGANALYSIS | **P2** | `steganalysis` | Flags **clean** synthetic covers as "strong signs of LSB embedding" (false positive on 3 clean covers), and RS analysis **misses** a 100%-capacity embedding (RS≈0). The tool's own verdict is unreliable in both directions. |
+
+### Tier-2 NON_VERIFIABLE (honest — no external oracle exists, tool ran without crashing)
+`frequency` (stats, no canonical verdict) · `pit` (PVD/PIT embed is FTF-convention; detection + clean-reject reproduce, but no independent encoder) · `printer-dots` (no real printed scan with known dots; behaves honestly, parity-fail disclosed) · `script-decode` (no reference JScript.Encode `#@~^` decoder available externally).
+
+### Tier-2 lesser notes (within OK_PROVEN)
+- **P2 misleading headline**: `text-analyzer` and `image-lab` DO find the hidden flag but their top triage line reads "Nothing stands out" — same honesty cluster as F-RANK. The flag is present, just under a wrong headline.
+- P3: `rsa` does not auto-factor a 128-bit modulus in its 2 s budget (honest "attacks tried" table, e=65537 solve works) · `pcap` cosmetic "UDP flows 0" vs 3 DNS flows listed · `zipcrypto-crack` correct but slow (~11 min CPU for 70 known-plaintext bytes). None are crashes or wrong answers.
+- A broken author test fixture (`piet_num3.png`, black top-left codel) is correctly diagnosed by the tool — not a tool defect.
 
 ---
 
 ## 5. Synthesis & score
 
-_(Filled after Tier 2.)_
+### 5.1 How much is really proven
 
-<!-- SYNTHESIS -->
+- **Selectable tools:** 102/108 proven against an **external** oracle (94%); of the 104 that are
+  externally oracleable, 102 pass (**98%**). 2 KO, 4 NON_VERIFIABLE (genuinely no external oracle).
+- **User-path detection:** the core capability of every Tier-1 family is **genuinely proven** through
+  the real `analyze()` entry with independently-generated challenges (not repo fixtures), flags not
+  greppable from plaintext, zero network. The *quality* claims around it (zero false positives, flag
+  ranked #1, "nothing found" honesty) are where the real defects live.
+- **Client-side / no-network:** strongly proven — `networkCalls []` on every one of hundreds of runs,
+  and `src/core` contains no network primitives. The only network is opt-in and CSP-bounded.
+- **Machine gates & hygiene:** all green; code-smell audit clean; privacy clean.
+
+### 5.2 Consolidated defects (what a maintainer should fix)
+
+| Sev | ID | One line |
+| --- | --- | --- |
+| **P1** | F-FP-HOMO | Benign multilingual text → rank0 "probable" garbage homoglyph decode (`_analyze-text.ts:178`). |
+| **P1** | F-SNOW | SNOW groups3 → **confirmed** garbage flag at rank0 (silent wrong answer); RESULTS.md mislabels it a benign limit. |
+| P2 | F-RANK / T2-* | Flag not ranked #1 behind a carved container (archives/pdf/corpus/ROT13); `text-analyzer`/`image-lab` headline "Nothing stands out" while the flag is found. |
+| P2 | F-ROT13 / T2-AUTODECODE | Undecoded ROT13 ciphertext outranks the decoded flag; bare-flag ROT13 missed. |
+| P2 | F-BIGSKIP | >32/64 MiB file with a cleartext flag → "nothing found", skip only in internal checklist (breaks D3). |
+| P2 | F-CONTAINER-FP | Clean `.zip`/`.docx` → "confirmed" container findings (`analyze.ts:56`). |
+| P2 | F-NOISE-FP / T2-STEGANALYSIS | Noise/urandom → "probable" hidden data; `steganalysis` flags clean covers + misses full embedding. |
+| P2 | F-TRUNC | Hidden message >60 chars truncated, unreadable (`_analyze-text.ts:183`). |
+| P2 | F-RECOMP / F-MP3 | JPEG-recompressed LSB and MP3 transcode → silent (no "lossy destroyed the layer" warning). |
+| P3 | H1–H4, F-TRUNC-WARN, F-VS-DOC | README/doc inconsistencies, KO fixtures hidden from the green suite, no truncation warning, variation-selectors doc mislabel. |
+
+### 5.3 False or overstated claims (claim → reality)
+
+1. **RESULTS.md: SNOW KO is "une divergence de cadrage, pas une régression"** → **FALSE.** It emits a
+   *confirmed* garbage flag at rank 0 (a confident wrong answer), and 6/8 fixtures are filtered out of
+   the green e2e suite so the report looks all-green. [P1]
+2. **CLAUDE.md FINI#2 / "0 faux positif"** → **overstated.** True in the P0 sense (no bogus *flag* on a
+   mundane photo/PDF/video/prose — I confirmed on 36 independent clean files). FALSE in general: a
+   clean `.zip`/`.docx` yields *confirmed* findings, benign multilingual text yields a *probable*
+   homoglyph decode, and noise yields *probable* "hidden data". [P1/P2]
+3. **"chaque résultat affiche son explication EN HAUT" / flag "classé n°1"** → **FALSE broadly.** The
+   flag sits behind carved-container findings in archives, PDF, polyglots and ROT13. [P2]
+4. **CLAIM-33 "says plainly MP3/Ogg cannot carry sample LSB"** → **not met on the auto path** (silent). [P2]
+5. **detect-bench "15/15, 0 FP"** → holds *against the repo's own corpus/oracle*, but 4 entries
+   (pvd, pit, x86-stego, symbol-words) are **NON_VERIFIABLE for independence** — detected on the repo
+   fixture only; I could not exclude a correlated encoder/decoder bug. (The flags are genuinely decoded,
+   not plaintext-greppable.)
+6. **"e2e 785 passed, verts"** → stale count; suite is now **846** and is green **in isolation** (my
+   one failure was self-inflicted contention). Claim essentially holds, number is out of date.
+7. **docs/audit-outils.md "101 outils"** → **108**. [P3]
+8. **README "the page makes no third-party requests"** → understated; OSM tiles + 3 CORS proxies exist
+   (opt-in, disclosed, CSP-bounded). [P3]
+
+### 5.4 Final score
+
+| Axis | Verdict |
+| --- | --- |
+| Machine gates (type/lint/format/i18n/privacy/docs/build/unit) | ✅ PASS |
+| e2e (846) | ✅ PASS in isolation (contention caveat) |
+| Client-side / no-network / CSP | ✅ PROVEN |
+| Repo hygiene (no secrets, no Root-Me, no-reply authors) | ✅ PASS (P3 doc drift) |
+| Code-smell gate (any/ts-ignore/eslint-disable/skip/empty-catch) | ✅ 0 |
+| Tier 1 — user-path detection capability | ✅ PROVEN (all 10 families) |
+| Tier 1 — quality claims (0-FP, #1-rank, honesty) | ⚠️ 2×P1 + several P2 |
+| Tier 2 — 108 selectable tools | ✅ 102 OK · 2 KO · 4 NV (98% of oracleable) |
+
+### 5.5 Three-line verdict
+
+1. Find The Flag is **real, not a house of green tests**: its core decoders genuinely recover
+   independently-generated flags through the real user path, 102/108 selectable tools match external
+   oracles, and it is verifiably client-side with a strict CSP.
+2. The lies are in the *quality* framing, not the engine: a **confident wrong SNOW decode mislabeled as
+   a benign limit (P1)**, a **false positive on ordinary multilingual text (P1)**, the broken "flag
+   ranked #1" promise, and big-file/container/noise cases reported dishonestly (P2).
+3. Nothing I tested fabricates a flag on a clean everyday file, makes a hidden network call, or hides a
+   failure with `.skip`/`any`/empty-catch — except the 8 KO fixtures *filtered out* of the green bench
+   suite, which should be surfaced, not removed.
+
+---
+
+_Artifacts: `verify/harness/` (proven harnesses), `verify/NOTES-systemic.md`, `verify/t1-review-digest.md`,
+`verify/t2-review-digest.md`, gate logs `verify/*.log`. Generated challenges + agent scratch under
+`verify/t1/`, `verify/t2/` (gitignored). No production file was modified by the verifier._
