@@ -1,0 +1,8 @@
+# Verifier workspace. Commit only durable deliverables (harnesses, notes, VERIFICATION.md).
+# Logs hold absolute /home paths; generated challenges and agent scratch are large and transient.
+*
+!.gitignore
+!harness/
+!harness/**
+!NOTES-systemic.md
+!VERIFICATION.md
