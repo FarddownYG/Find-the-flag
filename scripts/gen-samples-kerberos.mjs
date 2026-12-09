@@ -1,5 +1,7 @@
 // Home-made Kerberos sample captures for the extractor (no real challenge file or flag).
-//   kerberos-as-req.pcap  AS-REQ without pre-auth (ignored), then AES256 and RC4 pre-auth timestamps.
+//   kerberos-as-req.pcap  AS-REQ without pre-auth (ignored), then a real AES256 and a real RC4
+//                         pre-auth timestamp encrypted with weak passwords the built-in wordlist
+//                         catches, each timestamp equal to its own frame time.
 //   kerberos-roast.pcap   a Kerberoast TGS-REP ticket and an AS-REP roasting reply.
 // Run: node scripts/gen-samples-kerberos.mjs
 import { writeFileSync } from 'node:fs';
@@ -18,17 +20,45 @@ const vite = await createServer({
 });
 try {
   const fx = await vite.ssrLoadModule('/src/tools/forensics/_krb5-fixtures.ts');
+  const kc = await vite.ssrLoadModule('/src/tools/forensics/_krb5-crypt.ts');
   const { asReq, asRep, tgsRep, buildKerberosPcap } = fx;
+  const { initPrimitives, encryptKrb5pa, buildPaTsEnc, defaultSalt } = kc;
+  const prims = await initPrimitives();
+
+  const t1 = 1700000000;
+  const t2 = 1700000005;
+  const aesCipher = await encryptKrb5pa(
+    prims,
+    18,
+    'Summer2024!',
+    defaultSalt('EXAMPLE.COM', 'alice'),
+    buildPaTsEnc(t1),
+    fill(16, 13, 7),
+  );
+  const rc4Cipher = await encryptKrb5pa(
+    prims,
+    23,
+    'P@ssw0rd',
+    defaultSalt('EXAMPLE.COM', 'bob'),
+    buildPaTsEnc(t2),
+    fill(16, 5, 9),
+  );
 
   const asReqPcap = buildKerberosPcap([
-    { der: asReq({ user: 'alice', realm: 'EXAMPLE.COM', etype: 18 }), toServer: true },
     {
-      der: asReq({ user: 'alice', realm: 'EXAMPLE.COM', etype: 18, cipher: fill(52, 7, 3) }),
+      der: asReq({ user: 'alice', realm: 'EXAMPLE.COM', etype: 18 }),
       toServer: true,
+      time: 1699999990,
     },
     {
-      der: asReq({ user: 'bob', realm: 'EXAMPLE.COM', etype: 23, cipher: fill(60, 5, 9) }),
+      der: asReq({ user: 'alice', realm: 'EXAMPLE.COM', etype: 18, cipher: aesCipher, till: t1 }),
       toServer: true,
+      time: t1,
+    },
+    {
+      der: asReq({ user: 'bob', realm: 'EXAMPLE.COM', etype: 23, cipher: rc4Cipher, till: t2 }),
+      toServer: true,
+      time: t2,
     },
   ]);
   writeFileSync(join(OUT, 'kerberos-as-req.pcap'), asReqPcap);

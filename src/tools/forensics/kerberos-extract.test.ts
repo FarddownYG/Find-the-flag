@@ -2,13 +2,18 @@ import { describe, expect, it } from 'vitest';
 import { resultToText } from '../../core/result-text';
 import tool from './kerberos-extract';
 import { asReq, buildKerberosPcap } from './_krb5-fixtures';
+import { buildPaTsEnc, defaultSalt, encryptKrb5pa, initPrimitives } from './_krb5-crypt';
 
-const run = async (bytes: Uint8Array) =>
-  resultToText(await tool.run({ bytes, name: 'c.pcap' }, {}));
+const NO_CRACK = { crack: false, wordlist: null };
+
+const run = async (bytes: Uint8Array, opts: { crack: boolean; wordlist: null } = NO_CRACK) =>
+  resultToText(await tool.run({ bytes, name: 'c.pcap' }, opts));
 
 describe('kerberos-extract tool', () => {
-  it('rejects input that is not a capture', () => {
-    expect(() => tool.run({ bytes: Uint8Array.of(1, 2, 3, 4), name: 'x' }, {})).toThrow();
+  it('rejects input that is not a capture', async () => {
+    await expect(
+      tool.run({ bytes: Uint8Array.of(1, 2, 3, 4), name: 'x' }, NO_CRACK),
+    ).rejects.toThrow();
   });
 
   it('extracts a krb5pa AES256 hash and exports the hashcat command', async () => {
@@ -30,12 +35,34 @@ describe('kerberos-extract tool', () => {
   });
 
   it('explains what it inspected when nothing is crackable (no bare "nothing")', async () => {
-    // A capture with only a pre-auth-less AS-REQ: nothing to crack, but it must say why.
     const pcap = buildKerberosPcap([
       { der: asReq({ user: 'alice', realm: 'EXAMPLE.COM', etype: 18 }), toServer: true },
     ]);
     const text = await run(pcap);
     expect(text).toContain('Packets on port 88');
     expect(text).toMatch(/pre-auth/i);
+  });
+
+  it('cracks a weak AS-REQ password in the browser and proves it with the timestamp', async () => {
+    const prims = await initPrimitives();
+    const t = 1700000123;
+    const cipher = await encryptKrb5pa(
+      prims,
+      18,
+      'Welcome1!',
+      defaultSalt('EXAMPLE.COM', 'victim'),
+      buildPaTsEnc(t),
+      new Uint8Array(16).fill(4),
+    );
+    const pcap = buildKerberosPcap([
+      {
+        der: asReq({ user: 'victim', realm: 'EXAMPLE.COM', etype: 18, cipher, till: t }),
+        toServer: true,
+        time: t,
+      },
+    ]);
+    const text = await run(pcap, { crack: true, wordlist: null });
+    expect(text).toContain('Welcome1!');
+    expect(text).toContain('2023-11-14T22:15:23Z'); // the decrypted timestamp == the frame time
   });
 });

@@ -4,18 +4,20 @@
  * Kerberoasting tickets (krb5tgs) — formats each one exactly as hashcat and John expect, maps it
  * to the right mode, and writes the command to crack it on a GPU.
  *
- * It never claims to crack anything here: the browser is for extracting and formatting without a
- * mistake. The slow part (the wordlist run) is exported as a command and a hash file.
+ * It does not pretend to crack in bulk: a short built-in wordlist (plus one you supply) catches a
+ * weak AS-REQ password right here, verified by decrypting the timestamp. Everything else is
+ * exported as the exact hashcat/John command and a hash file for a GPU.
  */
-import { defineTool } from '../../core/define';
+import { bool, defineTool, file } from '../../core/define';
 import { ToolError } from '../../core/errors';
-import type { Output } from '../../core/types';
+import type { FileInput, Output } from '../../core/types';
 import { buildWriteup, codeBlock, mdTable } from '../../core/writeup';
 import { toolT } from '../../i18n/tool-text';
 import { utf8Encode } from '../../lib/bytes';
 import { analyze } from './_pcap-analyze';
 import { decodeKdcReq, kerberosApp, KRB_AP, PA_ENC_TIMESTAMP } from './_krb5-asn1';
 import { ETYPE_NAME, extractKerberos, type KrbFinding, type KrbKind } from './_krb5';
+import { crackKrb5pa } from './_krb5-crack';
 import { looksLikeCapture } from './_pcap-read';
 
 const T = toolT('kerberos-extract');
@@ -109,6 +111,14 @@ export default defineTool({
   ],
   input: 'bytes',
   placeholder: 'Drop a capture with Kerberos traffic (port 88)',
+  options: {
+    crack: bool('Try a short wordlist on AS-REQ pre-auth', true, {
+      hint: 'Verifies each guess by decrypting the pre-auth timestamp — only a weak password is found here. Use the exported command for a real GPU run.',
+    }),
+    wordlist: file('Wordlist (optional)', 'bytes', {
+      hint: 'One password per line. Tried before the built-in common passwords.',
+    }),
+  },
   examples: [
     {
       label: 'AS-REQ pre-auth timestamp → krb5pa',
@@ -121,7 +131,7 @@ export default defineTool({
       expect: 'krb5tgs',
     },
   ],
-  run({ bytes }): Output[] {
+  async run({ bytes }, { crack, wordlist }): Promise<Output[]> {
     if (bytes.length === 0) throw new ToolError(T('error.empty'));
     if (!looksLikeCapture(bytes)) throw new ToolError(T('error.notCapture'));
 
@@ -153,6 +163,39 @@ export default defineTool({
     for (const f of findings) {
       out.push({ type: 'text', label: `${KIND_LABEL[f.kind]} — ${principal(f)}`, value: f.hash });
       out.push({ type: 'text', label: T('gpu', { mode: f.mode }), value: commands(f) });
+    }
+
+    // In-browser crack of weak AS-REQ pre-auth passwords (krb5pa only; verified by decryption).
+    if (crack) {
+      const list: FileInput | null = wordlist;
+      const paFindings = findings.filter((f) => f.kind === 'krb5pa');
+      for (const f of paFindings) {
+        const r = await crackKrb5pa(f, list ? list.bytes : null);
+        if (r.password !== null) {
+          const entries: [string, string][] = [
+            [T('crack.pw'), r.password],
+            [T('crack.principal'), principal(f)],
+            [T('crack.speed'), T('crack.speedVal', { tried: r.tried, ms: r.ms })],
+          ];
+          if (r.timestamp !== null) {
+            const when = new Date(r.timestamp * 1000).toISOString().replace('.000Z', 'Z');
+            const frame = new Date(f.time * 1000).toISOString().replace('.000Z', 'Z');
+            entries.push([T('crack.ts'), when]);
+            entries.push([T('crack.frameTime'), frame]);
+            entries.push([
+              T('crack.proof'),
+              r.frameMatch ? T('crack.proofOk') : T('crack.proofSkew'),
+            ]);
+          }
+          out.push({ type: 'kv', label: T('crack.found', { principal: principal(f) }), entries });
+        } else {
+          out.push({
+            type: 'text',
+            label: T('crack.miss', { principal: principal(f) }),
+            value: T('crack.missBody', { tried: r.tried }),
+          });
+        }
+      }
     }
 
     // A single hash file plus a step-by-step writeup, ready to download.
