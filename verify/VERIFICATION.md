@@ -4,21 +4,22 @@ Ce document consigne la vérification du dépôt **par exécution réelle** des 
 affirmation. Chaque résultat ci-dessous a été produit en lançant la commande indiquée. Reproductible :
 toute personne peut relancer ces commandes et obtenir les mêmes verdicts.
 
-- **Commit vérifié** : `8bb6052` (branche `main`, dépôt public).
-- **Date de la vérification** : 2026-12-02.
+- **Commit vérifié** : `8bb6052` (2026-12-02), puis re-vérifié le 2026-12-09 sur la branche qui ajoute
+  la calculatrice programmeur, le décodeur de trames/paquets et le calculateur IP (section 5). Les
+  chiffres du tableau ci-dessous sont ceux de cette seconde exécution.
 - **Principe** : « fonctionnel » = testé pour de vrai (sortie observée), jamais « ça devrait marcher ».
 
 ## 1. Garde-fous (tout doit être vert avant publication)
 
-| Garde-fou               | Commande                                                                          | Résultat                             |
-| ----------------------- | --------------------------------------------------------------------------------- | ------------------------------------ |
-| Types + lint + format   | `npm run check` (tsc, eslint, prettier, tests, i18n, privacy)                     | **PASS**                             |
-| Tests unitaires         | (inclus dans `npm run check`, vitest)                                             | **6720 passed**                      |
-| i18n (5 langues)        | `npm run i18n:check`                                                              | **9838 clés × 5 locales cohérentes** |
-| Confidentialité         | `npm run check:privacy` (fichiers suivis + historique)                            | **875 fichiers suivis clean**        |
-| Build de production     | `npm run build`                                                                   | **PASS**                             |
-| Docs des outils         | `npm run docs:tools` + `git diff --exit-code docs/TOOLS.md`                       | **sans diff**                        |
-| End-to-end (Playwright) | `CI=true CHROMIUM_PATH=/opt/pw-browsers/chromium npx playwright test --trace off` | **846 passed**                       |
+| Garde-fou               | Commande                                                                          | Résultat                              |
+| ----------------------- | --------------------------------------------------------------------------------- | ------------------------------------- |
+| Types + lint + format   | `npm run check` (tsc, eslint, prettier, tests, i18n, privacy)                     | **PASS**                              |
+| Tests unitaires         | (inclus dans `npm run check`, vitest)                                             | **6811 passed** (199 fichiers)        |
+| i18n (5 langues)        | `npm run i18n:check`                                                              | **10091 clés × 5 locales cohérentes** |
+| Confidentialité         | `npm run check:privacy` (fichiers suivis + historique)                            | **889 fichiers suivis clean**         |
+| Build de production     | `npm run build`                                                                   | **PASS**                              |
+| Docs des outils         | `npm run docs:tools` + `git diff --exit-code docs/TOOLS.md`                       | **sans diff** (111 outils)            |
+| End-to-end (Playwright) | `CI=true CHROMIUM_PATH=/opt/pw-browsers/chromium npx playwright test --trace off` | **871 passed**                        |
 
 Zéro `any`, `@ts-ignore`, `eslint-disable`, `.skip`, ni `catch {}` vide introduits (rejet automatique
 par lint/format ; vérifié par `npm run check`). Commits signés de l'identité du propriétaire
@@ -95,7 +96,30 @@ suite, non bloquante. L'outil tourne dans un **Web Worker** (UI jamais figée) a
 (Stop) ; la progression est **indéterminée** (une barre de % granulaire nécessiterait d'étendre le
 protocole worker partagé — backlog).
 
-## 5. Reproduire
+## 5. Outils de base ajoutés le 2026-12-09 (bases, calcul, réseau)
+
+Demande : « les trucs de base » manquaient (ex. `0x0af0 − 0x09f0 = ?`, trames Ethernet). Constat avant
+ajout : deux convertisseurs de bases existaient déjà (`number-base`, `base-convert`), mais l'entrée
+d'accueil ne proposait **rien** pour `0x0af0` (trop court pour l'analyse, aucun détecteur). Rien ne
+faisait d'arithmétique multi-bases, ni de décodage de trame champ par champ, ni de calcul de sous-réseau.
+
+| Outil (id)                                 | Ce qu'il fait                                                                                                                                             | Preuve                                                                                                                                                                    |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Calculatrice programmeur (`prog-calc`)     | Expressions mêlant `0x`/`0b`/`0o`/décimal/`'c'`, `+ − × ÷ % ** << >> & \| ^ ~`, registres 8/16/32/64 bits signés ou non ; résultat dans les 4 bases       | `0x0af0 − 0x09f0 = ?` → `256` et `2800 - 2544 = 256` ; `0x0af0` → `2800`. Oracle Python (ctypes pour les largeurs), tests de précédence, négatifs de détection            |
+| Décodeur de trame/paquet (`packet-decode`) | Dump hex (nu, Wireshark, `hexdump -C`, `xxd`, `od`, `tcpdump -X`) → Ethernet/802.3/SLL, VLAN, ARP, IPv4/IPv6, ICMP/ICMPv6, TCP, UDP, DNS, HTTP, DHCP, GRE | Vecteurs construits en Python (struct + checksum indépendant) dont l'en-tête IPv4 de Wikipédia (`b861`) ; checksums vérifiés ; troncature à chaque longueur sans plantage |
+| Calculateur IP / sous-réseau (`ip-calc`)   | IPv4/IPv6, CIDR ou masque : réseau, broadcast, plage, hôtes, type d'adresse, formats (entier, hex, binaire, PTR)                                          | Oracle module Python `ipaddress` (valeurs collées en dur)                                                                                                                 |
+
+Chemin utilisateur réel (navigateur, build de production) : coller dans l'entrée d'accueil propose
+l'outil en **tête** — `0x0af0 − 0x09f0 = ?` et `0x0af0` → calculatrice ; une trame Ethernet/IPv4/TCP →
+décodeur (score 0,9, au-dessus de Base64/Hex qui acceptent tout texte hex ; un hex ordinaire garde Hex
+en tête, testé) ; `192.168.1.10/24` → calculateur IP. Couvert par `e2e/prog-calc.spec.ts`,
+`e2e/packet-decode.spec.ts`, `e2e/ip-calc.spec.ts`. Banc de détection inchangé : 15/15, 0 faux positif.
+
+Limites assumées : entiers seulement dans la calculatrice (pas de flottants) ; `/` tronque vers zéro
+(comme en C) avec une note donnant le quotient exact ; les fragments IP ne sont pas réassemblés ; les
+noms de protocoles restent en anglais (comme Wireshark), les libellés sont traduits dans les 5 langues.
+
+## 6. Reproduire
 
 ```sh
 npm ci
