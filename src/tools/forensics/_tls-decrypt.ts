@@ -117,6 +117,19 @@ async function sessionHash(
 
 const fail = (reason: string): TlsDecryptResult => ({ ok: false, reason });
 
+/** Checks shared by both entries: suite, cipher, randoms and version must be usable for CBC decryption. */
+function checkCommon(parse: TlsParse): TlsDecryptResult | null {
+  const hs = parse.handshake;
+  const suite = hs.cipherSuite;
+  if (!suite) return fail('suite inconnue');
+  if (suite.aead) return fail('AEAD (GCM) pas encore pris en charge dans ce lot');
+  if (!/^AES_(128|256)_CBC$/.test(suite.enc)) return fail('chiffre non géré');
+  if (!hs.clientRandom || !hs.serverRandom)
+    return fail('randoms client/serveur absents de la capture');
+  if (![0x0301, 0x0302, 0x0303].includes(hs.version)) return fail('version TLS non gérée');
+  return null;
+}
+
 export async function decryptTlsSession(
   parse: TlsParse,
   priv: { n: bigint; d: bigint },
@@ -128,28 +141,57 @@ export async function decryptTlsSession(
     return fail(
       `échange ${suite.kx} : la clé privée ne suffit pas (fournir un keylog SSLKEYLOGFILE)`,
     );
-  if (suite.aead) return fail('AEAD (GCM) pas encore pris en charge dans ce lot');
-  if (!/^AES_(128|256)_CBC$/.test(suite.enc)) return fail('chiffre non géré');
+  const bad = checkCommon(parse);
+  if (bad) return bad;
   const epm = hs.encryptedPreMaster;
-  const cr = hs.clientRandom;
-  const sr = hs.serverRandom;
   if (!epm) return fail('premaster chiffré absent de la capture');
-  if (!cr || !sr) return fail('randoms client/serveur absents de la capture');
-  if (![0x0301, 0x0302, 0x0303].includes(hs.version)) return fail('version TLS non gérée');
 
   const preMaster = rsaDecryptPkcs1(epm, priv);
   if (!preMaster) return fail('premaster illisible (mauvaise clé privée ?)');
   if (preMaster.length !== 48) return fail('premaster longueur inattendue');
 
+  const masterSecret = await masterFromPreMaster(parse, preMaster);
+  if (!masterSecret) return fail('extended master secret négocié mais handshake incomplet');
+  const res = await decryptWithMaster(parse, masterSecret);
+  return res.ok ? { ...res, preMaster } : res;
+}
+
+/** Decrypts from a known master secret (e.g. a SSLKEYLOGFILE CLIENT_RANDOM line): works for DHE/ECDHE too. */
+export async function decryptTlsSessionWithMaster(
+  parse: TlsParse,
+  masterSecret: Uint8Array,
+): Promise<TlsDecryptResult> {
+  const bad = checkCommon(parse);
+  if (bad) return bad;
+  if (masterSecret.length !== 48)
+    return fail('master secret de longueur inattendue (48 octets attendus)');
+  return decryptWithMaster(parse, masterSecret);
+}
+
+async function masterFromPreMaster(
+  parse: TlsParse,
+  preMaster: Uint8Array,
+): Promise<Uint8Array | null> {
+  const hs = parse.handshake;
+  const suite = hs.cipherSuite!;
   const exts = serverHelloExtensions(clearHandshake(parse, 1).find((m) => m.type === 2)?.raw);
-  let masterSecret: Uint8Array;
   if (exts.has(0x17)) {
     const sh = await sessionHash(parse, suite.prfHash);
-    if (!sh) return fail('extended master secret négocié mais handshake incomplet');
-    masterSecret = await tlsPrf(preMaster, 'extended master secret', sh, 48, suite.prfHash);
-  } else {
-    masterSecret = await deriveMasterSecret(preMaster, cr, sr, suite.prfHash);
+    if (!sh) return null;
+    return tlsPrf(preMaster, 'extended master secret', sh, 48, suite.prfHash);
   }
+  return deriveMasterSecret(preMaster, hs.clientRandom!, hs.serverRandom!, suite.prfHash);
+}
+
+async function decryptWithMaster(
+  parse: TlsParse,
+  masterSecret: Uint8Array,
+): Promise<TlsDecryptResult> {
+  const hs = parse.handshake;
+  const suite = hs.cipherSuite!;
+  const cr = hs.clientRandom!;
+  const sr = hs.serverRandom!;
+  const exts = serverHelloExtensions(clearHandshake(parse, 1).find((m) => m.type === 2)?.raw);
   const etm = exts.has(0x16);
   const { macKeyLen, keyLen, blockLen } = suite;
   const implicitIv = hs.version === 0x0301;
@@ -207,5 +249,5 @@ export async function decryptTlsSession(
   }
   const byDir = (d: 0 | 1): Uint8Array =>
     concat(records.filter((r) => r.dir === d).map((r) => r.plaintext));
-  return { ok: true, preMaster, masterSecret, records, c2sPlain: byDir(0), s2cPlain: byDir(1) };
+  return { ok: true, masterSecret, records, c2sPlain: byDir(0), s2cPlain: byDir(1) };
 }
