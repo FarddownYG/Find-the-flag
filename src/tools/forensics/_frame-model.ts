@@ -18,6 +18,8 @@ export interface Frame {
   /** 1 where the input showed "??": what the challenge hides. */
   masked: Uint8Array;
   link: Link;
+  /** Capture time in seconds (pcap input only). */
+  time?: number;
 }
 
 export interface VlanTag {

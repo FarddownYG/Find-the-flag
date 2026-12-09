@@ -143,7 +143,7 @@ const LINKS: Record<number, Link> = {
   229: 'ip',
 };
 
-export function parseInput(bytes: Uint8Array, start: StartMode): Parsed {
+export function parseInput(bytes: Uint8Array, start: StartMode, maxFrames = MAX_PACKETS): Parsed {
   if (looksLikeCapture(bytes)) {
     const cap = readCapture(bytes);
     const notes: string[] = [];
@@ -155,8 +155,8 @@ export function parseInput(bytes: Uint8Array, start: StartMode): Parsed {
         skipped++;
         continue;
       }
-      if (frames.length >= MAX_PACKETS) {
-        notes.push(T('note.capped', { max: MAX_PACKETS, total: cap.packets.length }));
+      if (frames.length >= maxFrames) {
+        notes.push(T('note.capped', { max: maxFrames, total: cap.packets.length }));
         break;
       }
       frames.push({
@@ -165,6 +165,7 @@ export function parseInput(bytes: Uint8Array, start: StartMode): Parsed {
         known: new Uint8Array(p.data.length).fill(1),
         masked: new Uint8Array(p.data.length),
         link,
+        time: p.time,
       });
     }
     if (skipped) notes.push(T('note.skippedLink', { n: skipped }));
