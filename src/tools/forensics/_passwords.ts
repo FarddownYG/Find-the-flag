@@ -104,4 +104,6 @@ export const COMMON_PASSWORDS: readonly string[] = [
   'Fall2024!',
   'Marvel123',
   'Google123',
+  'infected',
+  'malware',
 ];
