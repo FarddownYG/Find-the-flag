@@ -313,11 +313,14 @@ input[type='number'] {
   min-width: 0;
 }
 input.num {
-  width: 7ch;
+  /* Room for 5 digits plus the padding ("10000" iterations was cut). */
+  width: 9ch;
 }
 
 .seg {
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
   overflow: hidden;
@@ -384,6 +387,14 @@ input.num {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  /* A long select or segmented control wraps under its label instead of widening the page. */
+  flex-wrap: wrap;
+  max-width: 100%;
+  min-width: 0;
+}
+.opt select {
+  max-width: 100%;
+  min-width: 0;
 }
 .opt-label {
   color: var(--mute);
@@ -648,6 +659,9 @@ input.num {
 .out-label {
   font-weight: 600;
   font-stretch: 87.5%;
+  /* Labels can be one long path or hash ("webpack://…/SecretPanel.js"). */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .out-meta {
   color: var(--faint);
@@ -823,6 +837,7 @@ tr.is-hl td:first-child {
 .note {
   margin: 0;
   padding: 8px 12px;
+  overflow-wrap: anywhere;
   border-left: 3px solid var(--sea);
   background: var(--bg);
   border-radius: 0 var(--radius) var(--radius) 0;
@@ -1086,10 +1101,14 @@ tr.is-hl td:first-child {
     z-index: 5;
   }
   .menu-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     border: 1px solid var(--line-strong);
     background: transparent;
     border-radius: var(--radius);
     padding: 5px 8px;
+    min-height: 32px;
     white-space: nowrap;
   }
   /* Keep the language picker compact so the row has margin for longer translations. */
@@ -1097,7 +1116,7 @@ tr.is-hl td:first-child {
     gap: 6px;
   }
   .topbar .lang {
-    max-width: 9ch;
+    max-width: 12ch;
     padding: 3px 2px;
   }
   .sidebar {
@@ -1106,16 +1125,12 @@ tr.is-hl td:first-child {
   .nav-open .sidebar {
     display: flex;
     position: fixed;
-    inset: 53px 0 0 0;
+    inset: 57px 0 0 0;
     height: auto;
     background: var(--bg);
     z-index: 4;
     border-right: 0;
     padding: 16px;
-  }
-  /* The top bar already shows the brand and the language picker. */
-  .sidebar-head {
-    display: none;
   }
   .main {
     padding: 20px 16px 48px;
@@ -1128,6 +1143,54 @@ tr.is-hl td:first-child {
   }
   .input-text {
     min-height: 160px;
+  }
+  /* Nested boxes (pane > output card) each took 12px: give the width back to the data. */
+  .input-box,
+  .out-stack {
+    padding: 8px;
+  }
+  .out-stack {
+    gap: 10px;
+  }
+  .out-head,
+  .kv,
+  .out-pre {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  /* Labels no longer push values into a sliver ("192.16 / 8.1.10"): at most 42% for the key. */
+  .kv {
+    grid-template-columns: fit-content(42%) minmax(0, 1fr);
+    gap: 4px 12px;
+  }
+  th,
+  td {
+    padding: 4px 8px;
+  }
+  /* Finger-sized targets for the controls tapped most. */
+  .btn,
+  .chip,
+  .seg button {
+    min-height: 32px;
+  }
+  .tool-head h1 {
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 420px) {
+  .main {
+    padding: 16px 12px 40px;
+  }
+  /* The label no longer fits beside the brand and language picker (Russian, 320px): icon only,
+     the button keeps its name through aria-label. */
+  .menu-label {
+    display: none;
+  }
+}
+@media (min-width: 421px) {
+  .menu-icon {
+    display: none;
   }
 }
 
@@ -1978,5 +2041,13 @@ tr.is-hl td:first-child {
     height: 100dvh;
     max-height: none;
     border-radius: 0;
+  }
+}
+
+/* After the base .sidebar-head rule (same specificity): the open menu showed the brand and the
+   language picker a second time, under the top bar that already holds them. */
+@media (max-width: 760px) {
+  .sidebar-head {
+    display: none;
   }
 }

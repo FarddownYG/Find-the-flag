@@ -81,6 +81,7 @@ export function mountApp(root: HTMLElement): void {
       {
         type: 'button',
         class: 'menu-btn',
+        'aria-label': t('ui.nav.menu'),
         'aria-controls': 'sidebar',
         'aria-expanded': 'false',
         onclick: () => {
@@ -88,7 +89,8 @@ export function mountApp(root: HTMLElement): void {
           menuBtn.setAttribute('aria-expanded', String(open));
         },
       },
-      t('ui.nav.menu'),
+      h('span', { class: 'menu-icon', 'aria-hidden': 'true' }, '☰'),
+      h('span', { class: 'menu-label', 'aria-hidden': 'true' }, t('ui.nav.menu')),
     );
     const topbar = h(
       'header',
