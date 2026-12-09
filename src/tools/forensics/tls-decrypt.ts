@@ -27,6 +27,7 @@ import {
   type KeylogEntry,
 } from './_tls-keylog';
 import { parseTls, type TlsParse } from './_tls-handshake';
+import { decryptTls13 } from './_tls13';
 
 const T = toolT('tls-decrypt');
 
@@ -41,7 +42,8 @@ const VERSIONS: Record<number, string> = {
   0x0304: 'TLSv1.3',
 };
 
-function versionName(v: number): string {
+function versionName(v: number, tls13 = false): string {
+  if (tls13) return 'TLS 1.3';
   return VERSIONS[v] ?? `0x${v.toString(16).padStart(4, '0')}`;
 }
 
@@ -121,7 +123,7 @@ async function analyseFlow(flow: Flow, input: KeyInput, budget: number): Promise
   const hs = parse.handshake;
   const suite = hs.cipherSuite!;
   const out: Output[] = [];
-  const ver = versionName(hs.version);
+  const ver = versionName(hs.version, suite.tls13);
   const lbl = label(stream);
 
   let result: TlsDecryptResult | null = null;
@@ -131,14 +133,22 @@ async function analyseFlow(flow: Flow, input: KeyInput, budget: number): Promise
 
   if (input.keylog) {
     viaKeylog = true;
+    if (suite.tls13) {
+      const r13 = await decryptTls13(parse, input.keylog);
+      result = { ok: r13.ok, reason: r13.reason, c2sPlain: r13.c2sPlain, s2cPlain: r13.s2cPlain };
+    }
     const master = hs.clientRandom ? masterForClientRandom(input.keylog, hs.clientRandom) : null;
-    if (master) {
+    if (suite.tls13) {
+      // handled above
+    } else if (master) {
       result = await decryptTlsSessionWithMaster(parse, master);
     } else if (hasTls13Secrets(input.keylog)) {
       notes.push({ type: 'note', level: 'warn', text: T('note.tls13') });
     } else {
       notes.push({ type: 'note', level: 'warn', text: T('note.keylogNoMatch') });
     }
+  } else if (suite.tls13) {
+    notes.push({ type: 'note', level: 'warn', text: T('note.needKeylog13') });
   } else if (suite.kx !== 'RSA') {
     notes.push({ type: 'note', level: 'warn', text: T('note.needKeylog', { kx: suite.kx }) });
   } else if (!hs.serverCert?.rsa) {
@@ -203,7 +213,7 @@ async function analyseFlow(flow: Flow, input: KeyInput, budget: number): Promise
       level: 'warn',
       text: T('note.decryptFailed', { reason: result.reason ?? '' }),
     });
-    if (suite.aead) out.push({ type: 'note', level: 'info', text: T('note.gcm') });
+    if (suite.aead && !suite.tls13) out.push({ type: 'note', level: 'info', text: T('note.gcm') });
   }
   out.push(...notes);
 

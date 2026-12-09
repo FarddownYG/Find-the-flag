@@ -20,6 +20,8 @@ export interface TlsCipherSuite {
   mac: string;
   prfHash: 'sha256' | 'sha384' | 'legacy';
   aead: boolean;
+  /** TLS 1.3 suite (AEAD + HKDF hash; key exchange is negotiated separately). */
+  tls13: boolean;
 }
 
 /** type 20 CCS, 21 Alert, 22 Handshake, 23 AppData; dir 0 = client to server; seq = index in its direction. */
@@ -116,7 +118,38 @@ function kxFromName(name: string): KeyExchange {
   return 'unknown';
 }
 
+const TLS13_SUITES: Record<
+  number,
+  { name: string; enc: string; keyLen: number; hash: 'sha256' | 'sha384' }
+> = {
+  0x1301: { name: 'TLS_AES_128_GCM_SHA256', enc: 'AES_128_GCM', keyLen: 16, hash: 'sha256' },
+  0x1302: { name: 'TLS_AES_256_GCM_SHA384', enc: 'AES_256_GCM', keyLen: 32, hash: 'sha384' },
+  0x1303: {
+    name: 'TLS_CHACHA20_POLY1305_SHA256',
+    enc: 'CHACHA20_POLY1305',
+    keyLen: 32,
+    hash: 'sha256',
+  },
+};
+
 export function lookupCipherSuite(id: number): TlsCipherSuite | null {
+  const t13 = TLS13_SUITES[id];
+  if (t13) {
+    return {
+      id,
+      name: t13.name,
+      kx: 'ECDHE',
+      enc: t13.enc,
+      keyLen: t13.keyLen,
+      fixedIvLen: 12,
+      blockLen: 0,
+      macKeyLen: 0,
+      mac: '',
+      prfHash: t13.hash,
+      aead: true,
+      tls13: true,
+    };
+  }
   const row = SUITES.find((s) => s[0] === id);
   if (!row) return null;
   const e = ENC[row[2]];
@@ -134,6 +167,7 @@ export function lookupCipherSuite(id: number): TlsCipherSuite | null {
     mac: m.mac,
     prfHash: m.prf,
     aead: e.aead,
+    tls13: false,
   };
 }
 

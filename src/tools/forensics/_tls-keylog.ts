@@ -52,3 +52,13 @@ export function masterForClientRandom(
 export function hasTls13Secrets(entries: KeylogEntry[]): boolean {
   return entries.some((e) => TLS13_LABELS.includes(e.label));
 }
+
+/** Secret of the entry with exactly this label and client random, or null. */
+export function secretByLabel(
+  entries: KeylogEntry[],
+  label: string,
+  clientRandom: Uint8Array,
+): Uint8Array | null {
+  const e = entries.find((x) => x.label === label && sameBytes(x.clientRandom, clientRandom));
+  return e ? e.secret : null;
+}
