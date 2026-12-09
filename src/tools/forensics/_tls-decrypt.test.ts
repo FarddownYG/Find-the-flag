@@ -8,7 +8,7 @@ import { loadRsaPrivateKey } from './_pem';
 import { decryptTlsSession, rsaDecryptPkcs1 } from './_tls-decrypt';
 import {
   TLS_RSA512_FLAG,
-  TLS_RSA512_KEY_PEM,
+  tlsRsa512KeyDer,
   TLS_RSA512_MASTER_SECRET_HEX,
   tlsRsa512Pcap,
 } from './_tls-fixtures';
@@ -27,7 +27,7 @@ function fixtureParse() {
 
 describe('TLS RSA key exchange decryption', () => {
   it('recovers master secret and flag end to end', async () => {
-    const res = await decryptTlsSession(fixtureParse(), loadRsaPrivateKey(TLS_RSA512_KEY_PEM));
+    const res = await decryptTlsSession(fixtureParse(), loadRsaPrivateKey(tlsRsa512KeyDer()));
     expect(res.reason).toBeUndefined();
     expect(res.ok).toBe(true);
     expect(toHex(res.masterSecret!)).toBe(TLS_RSA512_MASTER_SECRET_HEX.toLowerCase());
@@ -36,7 +36,7 @@ describe('TLS RSA key exchange decryption', () => {
   });
 
   it('rsaDecryptPkcs1 round-trips a PKCS#1 type 2 block', () => {
-    const key = loadRsaPrivateKey(TLS_RSA512_KEY_PEM);
+    const key = loadRsaPrivateKey(tlsRsa512KeyDer());
     const k = longToBytes(key.n).length;
     const payload = Uint8Array.from({ length: 48 }, (_, i) => i + 1);
     const em = new Uint8Array(k);

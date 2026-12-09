@@ -8,3 +8,5 @@ test-results
 wasm/ftf-x86/pkg
 wasm/ftf-zipcrypto/pkg
 wasm/ftf-zipcrypto/target
+src/tools/forensics/_tls-fixtures.ts
+src/tools/forensics/_tls-fixtures-classic.ts

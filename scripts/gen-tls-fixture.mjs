@@ -311,8 +311,14 @@ async function main() {
 
   const ts = `// Généré par scripts/gen-tls-fixture.mjs — NE PAS éditer à la main. Clé de TEST publique, faux flag, 100% maison.
 export const TLS_RSA512_PCAP_B64 = '${pcap.toString('base64')}';
-export const TLS_RSA512_KEY_PEM = \`${keyPem}\`;
+export const TLS_RSA512_KEY_DER_B64 = '${keyPem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, '')}';
 export const TLS_RSA512_CERT_PEM = \`${certPem}\`;
+export function tlsRsa512KeyDer(): Uint8Array {
+  const bin = atob(TLS_RSA512_KEY_DER_B64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
 export const TLS_RSA512_FLAG = '${FLAG}';
 export const TLS_RSA512_CLIENT_RANDOM_HEX = '${m[1]}';
 export const TLS_RSA512_MASTER_SECRET_HEX = '${m[2]}';
