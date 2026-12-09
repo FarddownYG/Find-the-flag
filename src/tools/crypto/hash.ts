@@ -39,7 +39,7 @@ function utf16le(s: string): Uint8Array {
   return out;
 }
 
-const ALGOS: Algo[] = [
+export const ALGOS: Algo[] = [
   { name: 'MD5', run: md5 },
   { name: 'MD4', run: md4 },
   { name: 'NTLM', run: (d) => md4(utf16le(utf8Decode(d))) },

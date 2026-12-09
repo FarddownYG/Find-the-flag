@@ -9,6 +9,7 @@ import { formatSize, isValidUtf8, printableRatio, utf8Decode, utf8Encode } from 
 import { clear, copyText, debounce, h } from './dom';
 import { renderAnalysis } from './analysis-view';
 import type { AnalysisSource } from './analysis-lessons';
+import { renderRecipe } from './recipe-view';
 import { renderResources } from './resources';
 import { search } from './search';
 import { flagSettings } from './settings';
@@ -21,6 +22,7 @@ export function mountApp(root: HTMLElement): void {
   let searchBox = h('input');
   let menuBtn = h('button');
   let resLink = h('a');
+  let recipeLink = h('a');
   let current = '';
 
   /** Everything around <main>; rebuilt when the language changes. */
@@ -55,6 +57,15 @@ export function mountApp(root: HTMLElement): void {
       },
       t('ui.resources.navLink'),
     );
+    recipeLink = h(
+      'a',
+      {
+        class: 'side-link',
+        href: '#/recipe',
+        'aria-current': current === 'recipe' ? 'page' : undefined,
+      },
+      t('ui.recipe.navLink'),
+    );
     const brand = () =>
       h(
         'a',
@@ -72,6 +83,7 @@ export function mountApp(root: HTMLElement): void {
         searchBox,
         h('kbd', { class: 'search-kbd', 'aria-hidden': 'true' }, '/'),
       ),
+      recipeLink,
       resLink,
       nav,
       settingsPanel(),
@@ -149,12 +161,18 @@ export function mountApp(root: HTMLElement): void {
     const m = location.hash.match(/^#\/tool\/([a-z0-9-]+)/);
     const tool = m ? getTool(m[1]!) : undefined;
     const onResources = /^#\/resources\b/.test(location.hash);
-    current = tool?.id ?? (onResources ? 'resources' : '');
+    const recipe = location.hash.match(/^#\/recipe(?:\/([A-Za-z0-9_-]*))?$/);
+    current = tool?.id ?? (onResources ? 'resources' : recipe ? 'recipe' : '');
     if (onResources) resLink.setAttribute('aria-current', 'page');
     else resLink.removeAttribute('aria-current');
+    if (recipe) recipeLink.setAttribute('aria-current', 'page');
+    else recipeLink.removeAttribute('aria-current');
     if (tool) {
       document.title = `${toolName(tool)} · Find The Flag`;
       teardown = renderTool(tool, main, (id) => (location.hash = `#/tool/${id}`));
+    } else if (recipe) {
+      document.title = `${t('ui.recipe.title')} · Find The Flag`;
+      teardown = renderRecipe(main, recipe[1] ?? '');
     } else if (onResources) {
       document.title = `${t('ui.resources.title')} · Find The Flag`;
       renderResources(main);
@@ -560,6 +578,7 @@ function renderHome(main: HTMLElement): () => void {
       h(
         'p',
         { class: 'home-links' },
+        h('a', { class: 'side-link', href: '#/recipe' }, t('ui.recipe.navLink')),
         h('a', { class: 'side-link', href: '#/resources' }, t('ui.resources.navLink')),
       ),
       drop,

@@ -2051,3 +2051,449 @@ tr.is-hl td:first-child {
     display: none;
   }
 }
+
+/* ---------- recipe workshop (#/recipe) ----------
+ * Three working columns, as in the tools people know for this (operations · recipe · I/O).
+ * Hierarchy comes from weight, contrast and space; the only colour accents are the step status
+ * (ok / error) and the signal yellow for the inspected step and the primary action. */
+.home-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.rw {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.rw-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 16px;
+}
+.rw-title {
+  margin: 0;
+  font-size: var(--fs-3);
+  font-weight: 700;
+  font-stretch: 87.5%;
+}
+.rw-status {
+  color: var(--mute);
+  font-size: var(--fs-0);
+}
+.rw-status[data-state='error'],
+.rw-status[data-state='crash'] {
+  color: var(--alert);
+}
+.rw-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+.rw-cols {
+  display: grid;
+  grid-template-columns: minmax(200px, 240px) minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  min-height: calc(100vh - 150px);
+  background: var(--panel);
+}
+.rw-col {
+  min-width: 0;
+  padding: 10px 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rw-col + .rw-col {
+  border-left: 1px solid var(--line);
+}
+.rw-col-title {
+  margin: 0;
+  font-size: var(--fs-0);
+  font-weight: 600;
+  color: var(--mute);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.rw-col-ops,
+.rw-col-recipe {
+  max-height: calc(100vh - 150px);
+  overflow: auto;
+}
+.rw-search {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  padding: 6px 8px;
+}
+.rw-oplist {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.rw-opcat h3 {
+  margin: 0 0 2px;
+  font-size: var(--fs-0);
+  font-weight: 500;
+  color: var(--faint);
+}
+.rw-opcat ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.rw-op {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.rw-op-add {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 2px;
+  padding: 3px 6px;
+  cursor: pointer;
+  font-stretch: 87.5%;
+  display: flex;
+  flex-direction: column;
+}
+.rw-op-add:hover,
+.rw-op-add:focus-visible {
+  background: var(--raised);
+}
+.rw-op-add small {
+  color: var(--faint);
+  font-size: var(--fs-0);
+}
+.rw-op-edit,
+.rw-new-op {
+  font-size: var(--fs-0);
+}
+.rw-new-op {
+  margin-top: 6px;
+}
+.rw-empty {
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  padding: 18px 12px;
+}
+.rw-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 48px;
+}
+.rw-step {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--line-strong);
+  border-radius: var(--radius);
+  padding: 6px 8px 8px;
+}
+.rw-step:focus-visible {
+  outline-offset: 1px;
+}
+.rw-step.is-disabled {
+  opacity: 0.55;
+}
+.rw-step.is-disabled .rw-step-name {
+  text-decoration: line-through;
+}
+.rw-step.is-inspected {
+  border-left-color: var(--signal);
+}
+.rw-step.is-drop {
+  box-shadow: 0 -2px 0 var(--sea);
+}
+.rw-step.is-dragging {
+  opacity: 0.4;
+}
+.rw-step-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.rw-grip {
+  color: var(--faint);
+  cursor: grab;
+  letter-spacing: -2px;
+}
+.rw-step-num {
+  color: var(--faint);
+  font-size: var(--fs-0);
+  min-width: 2ch;
+}
+.rw-step-name {
+  font-weight: 600;
+  font-stretch: 87.5%;
+}
+.rw-step.is-custom .rw-step-name::after {
+  content: ' JS';
+  color: var(--amber);
+  font-size: var(--fs-0);
+  font-weight: 500;
+}
+.rw-badge {
+  font-size: var(--fs-0);
+  color: var(--faint);
+}
+.rw-badge[data-status='ok'] {
+  color: var(--ok);
+}
+.rw-badge[data-status='error'] {
+  color: var(--alert);
+}
+.rw-step-tools {
+  display: flex;
+  gap: 2px;
+  margin-left: auto;
+}
+.btn.rw-icon {
+  padding: 1px 6px;
+  min-width: 24px;
+}
+.btn.rw-icon[aria-pressed='true'] {
+  border-color: var(--signal);
+  color: var(--signal);
+}
+.btn.rw-icon:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.rw-params {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-top: 6px;
+}
+.rw-param {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.rw-param-text {
+  flex: 1 1 220px;
+}
+.rw-param-text input {
+  flex: 1;
+}
+.rw-param-label {
+  color: var(--mute);
+  font-size: var(--fs-0);
+  white-space: nowrap;
+}
+.rw-step-error {
+  margin: 6px 0 0;
+  color: #ffd2c9;
+  font-size: var(--fs-0);
+  overflow-wrap: anywhere;
+}
+.rw-keys {
+  margin-top: auto;
+}
+.rw-col-io {
+  padding: 0;
+  gap: 0;
+}
+.rw-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 10px 12px;
+  gap: 6px;
+}
+.rw-pane-in {
+  flex: 0 0 auto;
+  border-bottom: 1px solid var(--line);
+}
+.rw-pane-out {
+  flex: 1 1 auto;
+}
+.rw-pane .out-head {
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+.rw-pane .out-label {
+  margin: 0;
+  font-size: var(--fs-1);
+  font-weight: 600;
+}
+.rw-pane-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+  align-items: center;
+}
+.rw-input {
+  width: 100%;
+  min-height: 160px;
+  height: 28vh;
+  resize: vertical;
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  font-stretch: 87.5%;
+}
+.rw-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+.rw-outbody {
+  flex: 1 1 auto;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  min-height: 120px;
+  overflow: auto;
+  max-height: calc(100vh - 150px - 28vh - 120px);
+}
+.rw-outbody .rw-out-text {
+  max-height: none;
+}
+.rw-outbody .empty,
+.rw-outbody .note {
+  margin: 8px;
+}
+.rw-review-box p {
+  margin: 0 0 6px;
+}
+.rw-review-op {
+  margin: 6px 0;
+}
+.rw-code,
+.rw-code-edit {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  background: var(--bg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 40vh;
+  overflow: auto;
+  font-stretch: 87.5%;
+}
+.rw-code-edit {
+  width: 100%;
+  resize: vertical;
+}
+.rw-dialog {
+  width: min(760px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+}
+.rw-dialog::backdrop {
+  background: rgb(8 12 20 / 0.7);
+}
+.rw-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.rw-editor h2 {
+  margin: 0;
+  font-size: var(--fs-2);
+}
+.rw-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rw-field > span {
+  color: var(--mute);
+  font-size: var(--fs-0);
+}
+.rw-editor > .btn {
+  align-self: flex-start;
+}
+.rw-pdefs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rw-pdef {
+  display: grid;
+  grid-template-columns: 1fr 8em 1fr 1.2fr auto;
+  gap: 4px;
+}
+.btn.rw-danger {
+  margin-left: auto;
+  color: var(--alert);
+  border-color: var(--alert);
+}
+
+@media (max-width: 1100px) {
+  .rw-cols {
+    grid-template-columns: minmax(180px, 220px) minmax(0, 1fr);
+  }
+  .rw-col-io {
+    grid-column: 1 / -1;
+    border-left: 0 !important;
+    border-top: 1px solid var(--line);
+  }
+  .rw-outbody {
+    max-height: 60vh;
+  }
+}
+
+@media (max-width: 760px) {
+  .rw-cols {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+  .rw-col + .rw-col {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  /* Stacked in reading order: operations (capped, they scroll), recipe, input, output. */
+  .rw-col-ops,
+  .rw-col-recipe {
+    max-height: none;
+  }
+  .rw-oplist {
+    max-height: 40vh;
+    overflow: auto;
+  }
+  .rw-actions {
+    margin-left: 0;
+  }
+  .rw-step-tools {
+    margin-left: 0;
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .rw-pdef {
+    grid-template-columns: 1fr 1fr;
+  }
+  .rw-input {
+    height: 22vh;
+  }
+  .rw-keys {
+    display: none;
+  }
+}

@@ -57,6 +57,11 @@ export interface HookSnapshot {
   scriptError: string;
   /** Things the prelude could not neutralise here (should be empty). */
   warnings: string[];
+  /**
+   * The completion value of the script when it is a string ('' otherwise). The recipe workshop's
+   * custom operations hand their output back this way; the deobfuscator ignores it.
+   */
+  result: string;
 }
 
 export interface HookControl {
@@ -135,6 +140,8 @@ export function installSandbox(g: object, options?: HookOptions): HookControl {
   let lastCode = '';
   let lastDecoded = '';
   let scriptError = '';
+  /** The script's completion value, when it is a string. */
+  let completion = '';
   let importRewrites = 0;
   let consoleCount = 0;
   let otherCount = 0;
@@ -680,7 +687,8 @@ export function installSandbox(g: object, options?: HookOptions): HookControl {
   return {
     run(source: string): string {
       try {
-        nativeEval(sanitize(source));
+        const value = nativeEval(sanitize(source));
+        completion = typeof value === 'string' ? value : '';
         return '';
       } catch (e) {
         scriptError = str(e);
@@ -715,6 +723,7 @@ export function installSandbox(g: object, options?: HookOptions): HookControl {
         dropped,
         scriptError,
         warnings: outWarnings,
+        result: completion,
       };
     },
   };

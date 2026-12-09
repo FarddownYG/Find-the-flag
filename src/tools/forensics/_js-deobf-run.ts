@@ -31,10 +31,20 @@ export interface SandboxResult {
   ms: number;
   /** Why there is no result (the worker could not start, or died); '' otherwise. */
   failure: string;
+  /** The script's completion value when it was a string (see HookSnapshot.result). */
+  result: string;
 }
 
 /** The sizes a result is held to, whatever the sandbox sends. */
-export const LIMITS = { text: 100_200, layers: 400, events: 500, warnings: 50, type: 40 } as const;
+export const LIMITS = {
+  text: 100_200,
+  layers: 400,
+  events: 500,
+  warnings: 50,
+  type: 40,
+  /** A completion value (a custom recipe operation's output, hex-encoded: 8 MiB of bytes). */
+  result: 16_777_218,
+} as const;
 
 const START_TIMEOUT_MS = 10_000;
 /** Timers of the script that fire within this long after it returned are kept. */
@@ -87,6 +97,7 @@ function cleanSnapshot(v: unknown): HookSnapshot | null {
     dropped: typeof v['dropped'] === 'number' ? Math.max(0, Math.floor(v['dropped'])) : 0,
     scriptError: text(v['scriptError'], 2000),
     warnings,
+    result: text(v['result'], LIMITS.result),
   };
 }
 
@@ -111,6 +122,7 @@ const failure = (why: string, ms = 0): SandboxResult => ({
   timedOut: false,
   ms,
   failure: why,
+  result: '',
 });
 
 const nonce = (): string =>
@@ -158,6 +170,7 @@ function runInWorker(code: string, opts: SandboxRunOptions): Promise<SandboxResu
         timedOut: extra.timedOut ?? false,
         ms,
         failure: extra.failure ?? '',
+        result: snap ? snap.result : '',
       });
     };
     const startTimer = setTimeout(
