@@ -1,0 +1,211 @@
+import { cbc } from '@noble/ciphers/aes.js';
+import { bytesToLong, longToBytes, modPow } from '../crypto/_bigint';
+import type { TlsParse } from './_tls-handshake';
+import { md5, sha1, sha256, sha384 } from 'hash-wasm';
+import { deriveKeyBlock, deriveMasterSecret, tlsPrf } from './_tls-prf';
+
+/** Raw RSA private operation then PKCS#1 v1.5 type 2 unpadding. Returns the payload or null. */
+export function rsaDecryptPkcs1(
+  block: Uint8Array,
+  key: { n: bigint; d: bigint },
+): Uint8Array | null {
+  const k = longToBytes(key.n).length;
+  const c = bytesToLong(block);
+  if (c >= key.n) return null;
+  const raw = longToBytes(modPow(c, key.d, key.n));
+  if (raw.length > k) return null;
+  const em = new Uint8Array(k);
+  em.set(raw, k - raw.length);
+  if (em[0] !== 0x00 || em[1] !== 0x02) return null;
+  let i = 2;
+  while (i < k && em[i] !== 0x00) i++;
+  if (i >= k || i < 10) return null;
+  return em.slice(i + 1);
+}
+
+export interface DecryptedRecord {
+  dir: 0 | 1;
+  seq: number;
+  plaintext: Uint8Array;
+}
+
+export interface TlsDecryptResult {
+  ok: boolean;
+  reason?: string;
+  preMaster?: Uint8Array;
+  masterSecret?: Uint8Array;
+  records?: DecryptedRecord[];
+  c2sPlain?: Uint8Array;
+  s2cPlain?: Uint8Array;
+}
+
+function concat(parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+}
+
+interface HsMsg {
+  type: number;
+  raw: Uint8Array;
+}
+
+/** Handshake messages carried by the clear-text records of one direction (those before its ChangeCipherSpec). */
+function clearHandshake(parse: TlsParse, dir: 0 | 1): HsMsg[] {
+  const parts: Uint8Array[] = [];
+  for (const r of parse.records) {
+    if (r.dir !== dir) continue;
+    if (r.type === 20) break;
+    if (r.type === 22) parts.push(r.fragment);
+  }
+  const all = concat(parts);
+  const msgs: HsMsg[] = [];
+  for (let o = 0; o + 4 <= all.length;) {
+    const len = (all[o + 1]! << 16) | (all[o + 2]! << 8) | all[o + 3]!;
+    if (o + 4 + len > all.length) break;
+    msgs.push({ type: all[o]!, raw: all.slice(o, o + 4 + len) });
+    o += 4 + len;
+  }
+  return msgs;
+}
+
+/** Extension ids echoed by the ServerHello (extended_master_secret 0x17, encrypt_then_mac 0x16 ...). */
+function serverHelloExtensions(sh: Uint8Array | undefined): Set<number> {
+  const ids = new Set<number>();
+  if (!sh) return ids;
+  let o = 4 + 2 + 32;
+  o += 1 + sh[o]!;
+  o += 3;
+  if (o + 2 > sh.length) return ids;
+  const end = Math.min(sh.length, o + 2 + ((sh[o]! << 8) | sh[o + 1]!));
+  o += 2;
+  while (o + 4 <= end) {
+    ids.add((sh[o]! << 8) | sh[o + 1]!);
+    o += 4 + ((sh[o + 2]! << 8) | sh[o + 3]!);
+  }
+  return ids;
+}
+
+async function hashBin(
+  name: 'md5' | 'sha1' | 'sha256' | 'sha384',
+  data: Uint8Array,
+): Promise<Uint8Array> {
+  const fn = { md5, sha1, sha256, sha384 }[name];
+  const hex = await fn(data);
+  return Uint8Array.from(hex.match(/../g) ?? [], (x) => parseInt(x, 16));
+}
+
+/** RFC 7627 session_hash: hash of ClientHello..ClientKeyExchange, MD5||SHA1 before TLS 1.2. */
+async function sessionHash(
+  parse: TlsParse,
+  prf: 'sha256' | 'sha384' | 'legacy',
+): Promise<Uint8Array | null> {
+  const c = clearHandshake(parse, 0);
+  const sAll = clearHandshake(parse, 1);
+  const done = sAll.findIndex((m) => m.type === 14);
+  const s = done < 0 ? sAll : sAll.slice(0, done + 1);
+  const cke = c.findIndex((m) => m.type === 16);
+  if (cke < 0 || s.length === 0) return null;
+  const data = concat([...c.slice(0, 1), ...s, ...c.slice(1, cke + 1)].map((m) => m.raw));
+  if (prf === 'legacy') return concat([await hashBin('md5', data), await hashBin('sha1', data)]);
+  return hashBin(prf, data);
+}
+
+const fail = (reason: string): TlsDecryptResult => ({ ok: false, reason });
+
+export async function decryptTlsSession(
+  parse: TlsParse,
+  priv: { n: bigint; d: bigint },
+): Promise<TlsDecryptResult> {
+  const hs = parse.handshake;
+  const suite = hs.cipherSuite;
+  if (!suite) return fail('suite inconnue');
+  if (suite.kx !== 'RSA')
+    return fail(
+      `échange ${suite.kx} : la clé privée ne suffit pas (fournir un keylog SSLKEYLOGFILE)`,
+    );
+  if (suite.aead) return fail('AEAD (GCM) pas encore pris en charge dans ce lot');
+  if (!/^AES_(128|256)_CBC$/.test(suite.enc)) return fail('chiffre non géré');
+  const epm = hs.encryptedPreMaster;
+  const cr = hs.clientRandom;
+  const sr = hs.serverRandom;
+  if (!epm) return fail('premaster chiffré absent de la capture');
+  if (!cr || !sr) return fail('randoms client/serveur absents de la capture');
+  if (![0x0301, 0x0302, 0x0303].includes(hs.version)) return fail('version TLS non gérée');
+
+  const preMaster = rsaDecryptPkcs1(epm, priv);
+  if (!preMaster) return fail('premaster illisible (mauvaise clé privée ?)');
+  if (preMaster.length !== 48) return fail('premaster longueur inattendue');
+
+  const exts = serverHelloExtensions(clearHandshake(parse, 1).find((m) => m.type === 2)?.raw);
+  let masterSecret: Uint8Array;
+  if (exts.has(0x17)) {
+    const sh = await sessionHash(parse, suite.prfHash);
+    if (!sh) return fail('extended master secret négocié mais handshake incomplet');
+    masterSecret = await tlsPrf(preMaster, 'extended master secret', sh, 48, suite.prfHash);
+  } else {
+    masterSecret = await deriveMasterSecret(preMaster, cr, sr, suite.prfHash);
+  }
+  const etm = exts.has(0x16);
+  const { macKeyLen, keyLen, blockLen } = suite;
+  const implicitIv = hs.version === 0x0301;
+  const kb = await deriveKeyBlock(
+    masterSecret,
+    cr,
+    sr,
+    2 * macKeyLen + 2 * keyLen + (implicitIv ? 2 * blockLen : 0),
+    suite.prfHash,
+  );
+  let o = macKeyLen * 2;
+  const keys: [Uint8Array, Uint8Array] = [
+    kb.slice(o, o + keyLen),
+    kb.slice(o + keyLen, o + 2 * keyLen),
+  ];
+  o += 2 * keyLen;
+  const chain: [Uint8Array | null, Uint8Array | null] = implicitIv
+    ? [kb.slice(o, o + blockLen), kb.slice(o + blockLen, o + 2 * blockLen)]
+    : [null, null];
+
+  // Every record after a direction's ChangeCipherSpec is encrypted (Finished included): all of them
+  // advance the TLS 1.0 implicit-IV chain, only ApplicationData is reported.
+  const sealed: { dir: 0 | 1; seq: number; type: number; data: Uint8Array }[] = [];
+  const afterCcs: [boolean, boolean] = [false, false];
+  for (const r of parse.records) {
+    if (r.type === 20) afterCcs[r.dir] = true;
+    else if (afterCcs[r.dir])
+      sealed.push({ dir: r.dir, seq: r.seq, type: r.type, data: r.fragment });
+  }
+  const records: DecryptedRecord[] = [];
+  try {
+    for (const rec of sealed) {
+      const body = etm ? rec.data.slice(0, Math.max(0, rec.data.length - macKeyLen)) : rec.data;
+      let iv: Uint8Array;
+      let ct: Uint8Array;
+      if (implicitIv) {
+        iv = chain[rec.dir]!;
+        ct = body;
+        if (ct.length >= blockLen) chain[rec.dir] = ct.slice(ct.length - blockLen);
+      } else {
+        iv = body.slice(0, blockLen);
+        ct = body.slice(blockLen);
+      }
+      if (ct.length === 0 || ct.length % blockLen !== 0)
+        return fail('record chiffré de longueur invalide');
+      const buf = cbc(keys[rec.dir], iv, { disablePadding: true }).decrypt(ct);
+      if (rec.type !== 23) continue;
+      const padLen = buf[buf.length - 1]!;
+      const end = buf.length - (padLen + 1) - (etm ? 0 : macKeyLen);
+      if (end < 0) return fail('padding TLS invalide (clé ou suite incorrecte ?)');
+      records.push({ dir: rec.dir, seq: rec.seq, plaintext: buf.slice(0, end) });
+    }
+  } catch (e) {
+    return fail(`déchiffrement impossible : ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const byDir = (d: 0 | 1): Uint8Array =>
+    concat(records.filter((r) => r.dir === d).map((r) => r.plaintext));
+  return { ok: true, preMaster, masterSecret, records, c2sPlain: byDir(0), s2cPlain: byDir(1) };
+}
