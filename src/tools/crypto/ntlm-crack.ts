@@ -1,0 +1,219 @@
+/**
+ * LM / NTLM cracker for Windows password dumps (pwdump / SAM: `user:rid:LM:NT:::`, or a bare
+ * 32-hex hash). It identifies each hash, maps it to the hashcat mode (NTLM 1000, LM 3000) and John
+ * format, exports the command and hash file, and cracks weak NT hashes in the browser with a short
+ * wordlist — NT is MD4(UTF-16LE(password)), so a guess is confirmed by recomputing it. LM is
+ * identified and exported (the empty-LM sentinel is flagged).
+ */
+import { createMD4 } from 'hash-wasm';
+import { bool, defineTool, file } from '../../core/define';
+import { ToolError } from '../../core/errors';
+import type { FileInput, Output } from '../../core/types';
+import { buildWriteup, codeBlock, mdTable } from '../../core/writeup';
+import { toolT } from '../../i18n/tool-text';
+import { toHex, utf8Decode, utf8Encode } from '../../lib/bytes';
+import { COMMON_PASSWORDS } from '../forensics/_passwords';
+
+const T = toolT('ntlm-crack');
+
+/** The "no LM hash stored" sentinel. */
+const EMPTY_LM = 'aad3b435b51404eeaad3b435b51404ee';
+const MAX_CANDIDATES = 50000;
+
+interface Entry {
+  user: string;
+  lm: string | null;
+  nt: string;
+}
+
+const isHash = (s: string) => /^[0-9a-fA-F]{32}$/.test(s);
+
+/** Parse pwdump/SAM lines or bare NT hashes into { user, lm, nt }. */
+function parse(text: string): Entry[] {
+  const out: Entry[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    if (line.includes(':')) {
+      const f = line.split(':');
+      // pwdump: user:rid:lm:nt:::  — or user:nt
+      if (f.length >= 4 && isHash(f[2] ?? '') && isHash(f[3] ?? '')) {
+        out.push({
+          user: f[0] ?? '',
+          lm: (f[2] ?? '').toLowerCase(),
+          nt: (f[3] ?? '').toLowerCase(),
+        });
+        continue;
+      }
+      const last = f[f.length - 1] ?? '';
+      if (isHash(last)) out.push({ user: f[0] ?? '', lm: null, nt: last.toLowerCase() });
+    } else if (isHash(line)) {
+      out.push({ user: '', lm: null, nt: line.toLowerCase() });
+    }
+  }
+  return out;
+}
+
+const utf16le = (s: string): Uint8Array => {
+  const out = new Uint8Array(s.length * 2);
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    out[i * 2] = c & 0xff;
+    out[i * 2 + 1] = (c >> 8) & 0xff;
+  }
+  return out;
+};
+
+function candidates(wordlist: Uint8Array | null, users: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (w: string) => {
+    const t = w.trim();
+    if (t && !seen.has(t)) {
+      seen.add(t);
+      out.push(t);
+    }
+  };
+  if (wordlist) for (const line of utf8Decode(wordlist).split(/\r?\n/)) add(line);
+  for (const u of users) if (u) add(u);
+  for (const w of COMMON_PASSWORDS) add(w);
+  return out.slice(0, MAX_CANDIDATES);
+}
+
+export default defineTool({
+  id: 'ntlm-crack',
+  name: 'LM / NTLM cracker',
+  category: 'crypto',
+  description:
+    'Read a Windows pwdump/SAM dump (user:rid:LM:NT:::) or a bare NT hash: identify LM (hashcat 3000) and NTLM (1000), export the command and hash file, and crack weak NT hashes in the browser with a short wordlist (NT = MD4 of the UTF-16LE password).',
+  tags: [
+    'ntlm',
+    'lm',
+    'pwdump',
+    'sam',
+    'secretsdump',
+    'windows',
+    'nthash',
+    'mscash',
+    'hashcat',
+    'john',
+    'md4',
+  ],
+  input: 'text',
+  placeholder:
+    'Administrator:500:aad3b435b51404eeaad3b435b51404ee:8846f7eaee8fb117ad06bdd830b7586c:::',
+  live: false,
+  options: {
+    crack: bool('Try a short wordlist on NT hashes', true, {
+      hint: 'Recomputes MD4(UTF-16LE(guess)) for each candidate — only weak NT passwords are found here. LM is export-only.',
+    }),
+    wordlist: file('Wordlist (optional)', 'bytes', {
+      hint: 'One password per line; tried before the built-in list.',
+    }),
+  },
+  examples: [
+    {
+      label: 'A pwdump line: NT cracked, empty LM flagged',
+      input:
+        'Administrator:500:aad3b435b51404eeaad3b435b51404ee:8846f7eaee8fb117ad06bdd830b7586c:::',
+      expect: 'password',
+    },
+    {
+      label: 'A bare NT hash exports the hashcat command',
+      input: 'b4b9b02e6f09a9bd760f388b67351e2b',
+      options: { crack: false },
+      expect: 'hashcat -m 1000',
+    },
+  ],
+  async run(text, { crack, wordlist }): Promise<Output[]> {
+    const entries = parse(text);
+    if (entries.length === 0) throw new ToolError(T('error.none'));
+
+    const out: Output[] = [];
+    out.push({
+      type: 'table',
+      label: T('summary', { n: entries.length }),
+      columns: [T('col.user'), T('col.nt'), T('col.lm')],
+      rows: entries.map((e) => [
+        e.user || '—',
+        e.nt,
+        e.lm === null ? '—' : e.lm === EMPTY_LM ? T('lm.empty') : e.lm,
+      ]),
+    });
+
+    out.push({
+      type: 'text',
+      label: T('gpu'),
+      value: `hashcat -m 1000 nt.txt rockyou.txt\njohn --format=nt nt.txt --wordlist=rockyou.txt${
+        entries.some((e) => e.lm && e.lm !== EMPTY_LM) ? '\nhashcat -m 3000 lm.txt rockyou.txt' : ''
+      }`,
+    });
+
+    if (crack) {
+      const list: FileInput | null = wordlist;
+      const cands = candidates(
+        list ? list.bytes : null,
+        entries.map((e) => e.user),
+      );
+      const h = await createMD4();
+      const md4 = (b: Uint8Array) => {
+        h.init();
+        h.update(b);
+        return h.digest('binary');
+      };
+      const start = Date.now();
+      for (const e of entries) {
+        let found: string | null = null;
+        for (const pw of cands) {
+          if (toHex(md4(utf16le(pw))) === e.nt) {
+            found = pw;
+            break;
+          }
+        }
+        if (found !== null) {
+          out.push({
+            type: 'kv',
+            label: T('cracked', { user: e.user || e.nt.slice(0, 8) }),
+            entries: [
+              [T('col.user'), e.user || '—'],
+              [T('crack.pw'), found],
+            ],
+          });
+        }
+      }
+      out.push({
+        type: 'text',
+        label: T('speed'),
+        value: T('speed.val', { n: cands.length, ms: Date.now() - start }),
+      });
+    }
+
+    const ntTxt = `${entries.map((e) => e.nt).join('\n')}\n`;
+    const writeup = buildWriteup(
+      [
+        {
+          heading: T('wu.found'),
+          body: mdTable(
+            [T('col.user'), T('col.nt'), T('col.lm')],
+            entries.map((e) => [e.user || '—', e.nt, e.lm ?? '—']),
+          ),
+        },
+        { heading: T('wu.hashes'), body: codeBlock('', ntTxt.trim()) },
+        {
+          heading: T('wu.crack'),
+          body: `${T('wu.crackBody')}\n\n${codeBlock('sh', 'hashcat -m 1000 nt.txt rockyou.txt')}`,
+        },
+      ],
+      { title: T('wu.title') },
+    );
+    out.push({
+      type: 'files',
+      label: T('files'),
+      files: [
+        { name: 'nt.txt', data: utf8Encode(ntTxt), note: T('file.nt') },
+        { name: 'ntlm-writeup.md', data: utf8Encode(writeup), note: T('file.writeup') },
+      ],
+    });
+    return out;
+  },
+});
