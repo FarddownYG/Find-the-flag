@@ -1,4 +1,4 @@
-import { cbc } from '@noble/ciphers/aes.js';
+import { cbc, gcm } from '@noble/ciphers/aes.js';
 import { bytesToLong, longToBytes, modPow } from '../crypto/_bigint';
 import type { TlsParse } from './_tls-handshake';
 import { md5, sha1, sha256, sha384 } from 'hash-wasm';
@@ -122,8 +122,10 @@ function checkCommon(parse: TlsParse): TlsDecryptResult | null {
   const hs = parse.handshake;
   const suite = hs.cipherSuite;
   if (!suite) return fail('suite inconnue');
-  if (suite.aead) return fail('AEAD (GCM) pas encore pris en charge dans ce lot');
-  if (!/^AES_(128|256)_CBC$/.test(suite.enc)) return fail('chiffre non géré');
+  if (suite.aead) {
+    if (!/^AES_(128|256)_GCM$/.test(suite.enc)) return fail('chiffre AEAD non géré');
+    if (hs.version !== 0x0303) return fail('AEAD exige TLS 1.2');
+  } else if (!/^AES_(128|256)_CBC$/.test(suite.enc)) return fail('chiffre non géré');
   if (!hs.clientRandom || !hs.serverRandom)
     return fail('randoms client/serveur absents de la capture');
   if (![0x0301, 0x0302, 0x0303].includes(hs.version)) return fail('version TLS non gérée');
@@ -192,6 +194,7 @@ async function decryptWithMaster(
   const cr = hs.clientRandom!;
   const sr = hs.serverRandom!;
   const exts = serverHelloExtensions(clearHandshake(parse, 1).find((m) => m.type === 2)?.raw);
+  if (suite.aead) return decryptGcm(parse, masterSecret);
   const etm = exts.has(0x16);
   const { macKeyLen, keyLen, blockLen } = suite;
   const implicitIv = hs.version === 0x0301;
@@ -249,5 +252,53 @@ async function decryptWithMaster(
   }
   const byDir = (d: 0 | 1): Uint8Array =>
     concat(records.filter((r) => r.dir === d).map((r) => r.plaintext));
+  return { ok: true, masterSecret, records, c2sPlain: byDir(0), s2cPlain: byDir(1) };
+}
+
+/** TLS 1.2 AES-GCM (RFC 5288): key_block = write keys + implicit IVs, 8-byte explicit nonce leads each fragment. */
+async function decryptGcm(parse: TlsParse, masterSecret: Uint8Array): Promise<TlsDecryptResult> {
+  const hs = parse.handshake;
+  const suite = hs.cipherSuite!;
+  const { keyLen, fixedIvLen } = suite;
+  const kb = await deriveKeyBlock(
+    masterSecret,
+    hs.clientRandom!,
+    hs.serverRandom!,
+    2 * keyLen + 2 * fixedIvLen,
+    suite.prfHash,
+  );
+  const keys: [Uint8Array, Uint8Array] = [kb.slice(0, keyLen), kb.slice(keyLen, 2 * keyLen)];
+  const ivs: [Uint8Array, Uint8Array] = [
+    kb.slice(2 * keyLen, 2 * keyLen + fixedIvLen),
+    kb.slice(2 * keyLen + fixedIvLen, 2 * keyLen + 2 * fixedIvLen),
+  ];
+  const afterCcs: [boolean, boolean] = [false, false];
+  const counter: [number, number] = [0, 0]; // record sequence number per direction, 0 = encrypted Finished
+  const records: DecryptedRecord[] = [];
+  try {
+    for (const r of parse.records) {
+      if (r.type === 20) {
+        afterCcs[r.dir] = true;
+        continue;
+      }
+      if (!afterCcs[r.dir]) continue;
+      const seq = counter[r.dir]++;
+      const frag = r.fragment;
+      if (frag.length < 8 + 16) return fail('record GCM trop court');
+      const aad = new Uint8Array(13);
+      const dv = new DataView(aad.buffer);
+      dv.setUint32(4, seq);
+      aad[8] = r.type;
+      dv.setUint16(9, hs.version);
+      dv.setUint16(11, frag.length - 8 - 16);
+      const nonce = concat([ivs[r.dir], frag.slice(0, 8)]);
+      const plain = gcm(keys[r.dir], nonce, aad).decrypt(frag.slice(8));
+      if (r.type === 23) records.push({ dir: r.dir, seq, plaintext: plain });
+    }
+  } catch (e) {
+    return fail(`déchiffrement GCM impossible : ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const byDir = (d: 0 | 1): Uint8Array =>
+    concat(records.filter((x) => x.dir === d).map((x) => x.plaintext));
   return { ok: true, masterSecret, records, c2sPlain: byDir(0), s2cPlain: byDir(1) };
 }
