@@ -1,4 +1,6 @@
 import { cbc, gcm } from '@noble/ciphers/aes.js';
+import { TripleDes } from '../crypto/_des';
+import { cbcCrypt } from '../crypto/_modes';
 import { bytesToLong, longToBytes, modPow } from '../crypto/_bigint';
 import type { TlsParse } from './_tls-handshake';
 import { md5, sha1, sha256, sha384 } from 'hash-wasm';
@@ -125,11 +127,17 @@ function checkCommon(parse: TlsParse): TlsDecryptResult | null {
   if (suite.aead) {
     if (!/^AES_(128|256)_GCM$/.test(suite.enc)) return fail('chiffre AEAD non géré');
     if (hs.version !== 0x0303) return fail('AEAD exige TLS 1.2');
-  } else if (!/^AES_(128|256)_CBC$/.test(suite.enc)) return fail('chiffre non géré');
+  } else if (!/^(AES_(128|256)|3DES_EDE)_CBC$/.test(suite.enc)) return fail('chiffre non géré');
   if (!hs.clientRandom || !hs.serverRandom)
     return fail('randoms client/serveur absents de la capture');
   if (![0x0301, 0x0302, 0x0303].includes(hs.version)) return fail('version TLS non gérée');
   return null;
+}
+
+/** CBC block decryption without padding removal: AES via the vetted library, 3DES via the local DES module. */
+function cbcDecrypt(enc: string, key: Uint8Array, iv: Uint8Array, ct: Uint8Array): Uint8Array {
+  if (enc === '3DES_EDE_CBC') return cbcCrypt(new TripleDes(key), iv, ct, true);
+  return cbc(key, iv, { disablePadding: true }).decrypt(ct);
 }
 
 export async function decryptTlsSession(
@@ -240,7 +248,7 @@ async function decryptWithMaster(
       }
       if (ct.length === 0 || ct.length % blockLen !== 0)
         return fail('record chiffré de longueur invalide');
-      const buf = cbc(keys[rec.dir], iv, { disablePadding: true }).decrypt(ct);
+      const buf = cbcDecrypt(suite.enc, keys[rec.dir], iv, ct);
       if (rec.type !== 23) continue;
       const padLen = buf[buf.length - 1]!;
       const end = buf.length - (padLen + 1) - (etm ? 0 : macKeyLen);
