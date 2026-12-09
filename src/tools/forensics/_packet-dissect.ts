@@ -267,7 +267,10 @@ class Dissector {
   flow = '';
   payload: Uint8Array | null = null;
 
-  constructor(readonly b: Uint8Array) {}
+  constructor(
+    readonly b: Uint8Array,
+    readonly checksumNotes = true,
+  ) {}
 
   warn(text: string): void {
     this.notes.push({ level: 'warn', text });
@@ -295,16 +298,17 @@ class Dissector {
 
   checksumValue(c: { stored: number; expected: number; ok: boolean } | null, what: string): string {
     if (!c) return `${hex(0, 4)} (${T('v.notVerified')})`;
-    return c.ok
-      ? `${hex(c.stored, 4)} (${T('v.correct')})`
-      : (this.warn(
-          T('note.badChecksum', {
-            layer: what,
-            stored: hex(c.stored, 4),
-            expected: hex(c.expected, 4),
-          }),
-        ),
-        `${hex(c.stored, 4)} (${T('v.incorrect', { expected: hex(c.expected, 4) })})`);
+    if (c.ok) return `${hex(c.stored, 4)} (${T('v.correct')})`;
+    if (this.checksumNotes) {
+      this.warn(
+        T('note.badChecksum', {
+          layer: what,
+          stored: hex(c.stored, 4),
+          expected: hex(c.expected, 4),
+        }),
+      );
+    }
+    return `${hex(c.stored, 4)} (${T('v.incorrect', { expected: hex(c.expected, 4) })})`;
   }
 
   // ---------- link layers ----------
@@ -1162,8 +1166,13 @@ const looksIPv4 = (b: Uint8Array): boolean => b[0]! >= 0x45 && b[0]! <= 0x4f && 
 const looksIPv6 = (b: Uint8Array): boolean => validIPv6At(b, 0);
 
 /** Dissect one packet. Never throws. */
-export function dissect(bytes: Uint8Array, start: StartAt = 'auto'): Dissection {
-  const d = new Dissector(bytes);
+/** `checksumNotes: false` leaves checksum verdicts to the caller (the frame analyzer has its own). */
+export function dissect(
+  bytes: Uint8Array,
+  start: StartAt = 'auto',
+  opts: { checksumNotes?: boolean } = {},
+): Dissection {
+  const d = new Dissector(bytes, opts.checksumNotes ?? true);
   try {
     d.start(start);
   } catch (e) {

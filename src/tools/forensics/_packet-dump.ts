@@ -12,7 +12,10 @@ const T = toolT('packet-decode');
 export const MAX_INPUT_CHARS = 1_000_000;
 export const MAX_PACKETS = 100;
 
-const HEX_TOKEN = /^(?:[0-9a-fA-F]{2})+$/;
+const HEX_TOKEN = /^(?:[0-9a-fA-F?]{2})+$/;
+
+/** A masked byte ("??" in the dump): a value the challenge hides. */
+export const MASKED = -1;
 
 interface Token {
   text: string;
@@ -49,7 +52,10 @@ function splitOffset(line: string): OffsetLine | null {
 
 function tokenBytes(tok: string): number[] {
   const out: number[] = [];
-  for (let i = 0; i < tok.length; i += 2) out.push(parseInt(tok.substr(i, 2), 16));
+  for (let i = 0; i < tok.length; i += 2) {
+    const pair = tok.substr(i, 2);
+    out.push(pair.includes('?') ? MASKED : parseInt(pair, 16));
+  }
   return out;
 }
 
@@ -82,7 +88,7 @@ function takeBytes(
 }
 
 /** One packet of offset-dump lines (offsets already known to be increasing). */
-function packetFromLines(lines: OffsetLine[]): Uint8Array | null {
+function packetFromLines(lines: OffsetLine[]): number[] | null {
   const out: number[] = [];
   let hexEnd: number | null = null;
   for (let i = 0; i < lines.length; i++) {
@@ -103,21 +109,19 @@ function packetFromLines(lines: OffsetLine[]): Uint8Array | null {
       out.push(...all.slice(0, cap));
     }
   }
-  return Uint8Array.from(out);
-}
-
-function plainBlock(block: string): Uint8Array {
-  const clean = block.replace(/0x|\\x|[\s:,;-]/gi, '');
-  const bad = /[^0-9a-f]/i.exec(clean);
-  if (bad) throw new ToolError(T('error.badChar', { char: bad[0] }));
-  if (clean.length % 2) throw new ToolError(T('error.oddHex', { count: clean.length }));
-  const out = new Uint8Array(clean.length / 2);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.substr(i * 2, 2), 16);
   return out;
 }
 
+function plainBlock(block: string): number[] {
+  const clean = block.replace(/0x|\\x|[\s:,;-]/gi, '');
+  const bad = /[^0-9a-f?]/i.exec(clean);
+  if (bad) throw new ToolError(T('error.badChar', { char: bad[0] }));
+  if (clean.length % 2) throw new ToolError(T('error.oddHex', { count: clean.length }));
+  return tokenBytes(clean);
+}
+
 /** Is this block a dump with offsets? Returns the packets if so. */
-function offsetBlock(lines: string[]): Uint8Array[] | null {
+function offsetBlock(lines: string[]): number[][] | null {
   const parsed: OffsetLine[] = [];
   for (const l of lines) {
     const p = splitOffset(l);
@@ -132,7 +136,7 @@ function offsetBlock(lines: string[]): Uint8Array[] | null {
     groups[groups.length - 1]!.push(p);
     prev = p.offset;
   }
-  const packets: Uint8Array[] = [];
+  const packets: number[][] = [];
   for (const g of groups) {
     if (g.length === 1) {
       const only = g[0]!;
@@ -154,7 +158,7 @@ function offsetBlock(lines: string[]): Uint8Array[] | null {
 }
 
 /** od: the last line is only the final offset, so every data line is cut by offsets. */
-function packetFromEndMarked(g: OffsetLine[]): Uint8Array | null {
+function packetFromEndMarked(g: OffsetLine[]): number[] | null {
   const out: number[] = [];
   for (let i = 0; i < g.length - 1; i++) {
     const want = g[i + 1]!.offset - g[i]!.offset;
@@ -162,11 +166,20 @@ function packetFromEndMarked(g: OffsetLine[]): Uint8Array | null {
     if (got.length < want) return null;
     out.push(...got);
   }
-  return Uint8Array.from(out);
+  return out;
 }
 
-/** Decode every packet found in the text (blank-line separated, or an offset that restarts at 0). */
-export function parsePackets(input: string): Uint8Array[] {
+/** A packet whose bytes may be masked: `known[i]` is 0 where the dump showed "??" (byte then 0). */
+export interface MaskedPacket {
+  bytes: Uint8Array;
+  known: Uint8Array;
+}
+
+/**
+ * Every packet found in the text (blank-line separated, or an offset that restarts at 0), keeping
+ * masked bytes ("??") as unknowns.
+ */
+export function parseMaskedPackets(input: string): MaskedPacket[] {
   if (input.length > MAX_INPUT_CHARS) {
     throw new ToolError(T('error.tooLarge', { max: MAX_INPUT_CHARS }));
   }
@@ -176,7 +189,7 @@ export function parsePackets(input: string): Uint8Array[] {
     .map((b) => b.split('\n').filter((l) => l.trim() !== ''))
     .filter((ls) => ls.length > 0);
   if (blocks.length === 0) throw new ToolError(T('error.empty'));
-  const packets: Uint8Array[] = [];
+  const packets: number[][] = [];
   for (const lines of blocks) {
     const viaOffsets = offsetBlock(lines);
     if (viaOffsets) packets.push(...viaOffsets);
@@ -185,5 +198,15 @@ export function parsePackets(input: string): Uint8Array[] {
   }
   const nonEmpty = packets.filter((p) => p.length > 0);
   if (nonEmpty.length === 0) throw new ToolError(T('error.empty'));
-  return nonEmpty;
+  return nonEmpty.map((p) => ({
+    bytes: Uint8Array.from(p, (v) => (v === MASKED ? 0 : v)),
+    known: Uint8Array.from(p, (v) => (v === MASKED ? 0 : 1)),
+  }));
+}
+
+/** Decode every packet found in the text; masked bytes ("??") are refused here. */
+export function parsePackets(input: string): Uint8Array[] {
+  const packets = parseMaskedPackets(input);
+  if (packets.some((p) => p.known.includes(0))) throw new ToolError(T('error.masked'));
+  return packets.map((p) => p.bytes);
 }
