@@ -10,3 +10,4 @@ wasm/ftf-zipcrypto/pkg
 wasm/ftf-zipcrypto/target
 src/tools/forensics/_tls-fixtures.ts
 src/tools/forensics/_tls-fixtures-classic.ts
+src/tools/forensics/_tls-fixtures-extra.ts
