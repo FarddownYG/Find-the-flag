@@ -3,7 +3,7 @@ import { gzipSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
 
 // The recipe workshop in a real browser: the bake runs in its worker, custom operations in the
-// JS sandbox (a worker of the app's own bundle started by the recipe worker). Fixtures are made
+// JS sandbox (a blob: worker in a null-origin frame the page makes when the recipe worker asks). Fixtures are made
 // here: a fictitious log line, gzipped, then Base64-encoded.
 
 const LOG = 'user=alice ok\nuser=bob token=ftf_recipe_7c1d ok\nuser=carol ok\n';

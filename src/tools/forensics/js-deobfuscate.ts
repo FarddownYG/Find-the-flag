@@ -1,11 +1,15 @@
-import { bool, defineTool, toggle } from '../../core/define';
+import { bool, defineTool, text as textOption, toggle } from '../../core/define';
 import { ToolError } from '../../core/errors';
 import { registeredTools } from '../../core/tool-list';
 import type { Output } from '../../core/types';
 import { toolName, toolT } from '../../i18n/tool-text';
 import { beautify } from './_js-deobf-beautify';
 import { COMPILE_TYPES } from './_js-deobf-hooks';
-import { runSandbox, type SandboxResult } from './_js-deobf-run';
+import { buildWriteup, codeBlock as mdCode, kvTable } from '../../core/writeup';
+import { findCrypto, type CryptoFinding, type CryptoReport } from './_js-deobf-crypto';
+import { looksLikeHtml, readPage, type PageRead } from './_js-deobf-page';
+import { runSandbox, type SandboxHookOptions, type SandboxResult } from './_js-deobf-run';
+import { instrumentSpies, parseSpyNames, type SpyResult } from './_js-deobf-spy';
 import { peel, type PeelResult, type PeelRule } from './_js-deobf-static';
 import { hasScriptEncoder } from './_script-encoder';
 
@@ -31,6 +35,8 @@ const RULE_KEY: Record<PeelRule, string> = {
   fromCharCode: 'rule.fromCharCode',
   atob: 'rule.atob',
   eval: 'rule.eval',
+  strArray: 'rule.strArray',
+  numbers: 'rule.numbers',
 };
 
 /** Layer types that are decoders: their output is the interesting side. */
@@ -276,10 +282,193 @@ function layerBlocks(res: SandboxResult): Output[] {
   return out;
 }
 
-async function sandboxReport(text: string, timeout: number, pretty: boolean): Promise<Output[]> {
-  const res = await runSandbox(text, { timeoutMs: timeout });
+/** The script brings CryptoJS itself (the library is pasted in): watch it, do not stand in for it. */
+const bringsCryptoJs = (code: string): boolean =>
+  /\bCryptoJS\s*=\s*CryptoJS\s*\|\||\bCryptoJS\s*\|\|\s*\(?\s*function|_createHelper\s*\(|root\.CryptoJS\s*=/.test(
+    code,
+  );
+
+interface SandboxSettings {
+  timeout: number;
+  pretty: boolean;
+  spyNames: string[];
+  spyMode: 'log' | 'capture';
+  pageUrl: string;
+  page: PageRead | null;
+}
+
+/** The watched calls: spied functions, CryptoJS, JSON.parse, btoa. */
+function callsTable(res: SandboxResult): Output[] {
+  if (res.calls.length === 0) return [];
+  return [
+    {
+      type: 'table',
+      label: T('label.calls'),
+      columns: [T('col.num'), T('col.function'), T('col.args'), T('col.returned')],
+      rows: res.calls.map((c, i) => [
+        i + 1,
+        c.name,
+        c.args.map((a, k) => `${k + 1}: ${cell(a, 160)}`).join('  ·  '),
+        c.skipped ? T('value.notRun') : c.error ? `⚠ ${cell(c.error)}` : cell(c.ret, 160),
+      ]),
+    },
+  ];
+}
+
+/** One decrypted blob: what was captured, how it was peeled and derived, the plaintext. */
+function findingBlocks(f: CryptoFinding, n: number): Output[] {
+  const r = f.result;
+  const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  return [
+    { type: 'note', level: 'success', text: T('note.decrypted', { fn: f.call.name }) },
+    {
+      type: 'kv',
+      label: T('label.finding', { n }),
+      entries: [
+        [T('kv.function'), f.call.name],
+        [T('kv.passphrase'), f.passphrase],
+        [T('kv.b64layers'), String(f.layers)],
+        [T('kv.kdf'), `EVP_BytesToKey ${r.hash.toUpperCase()}`],
+        [T('kv.cipher'), `${r.algo.toUpperCase()}-CBC`],
+        [T('kv.salt'), hex(r.salt)],
+        [T('kv.key'), hex(r.key)],
+        [T('kv.iv'), hex(r.iv)],
+      ],
+    },
+    { type: 'text', label: T('label.plaintext'), value: r.text ?? '' },
+    { type: 'text', label: T('label.command'), value: `echo '${f.blob}' | ${r.command}` },
+  ];
+}
+
+/** A base64 layer as one readable line: the Salted__ bytes as their header, salt and size. */
+function layerLine(layer: string): string {
+  if (layer.startsWith('Salted__') && layer.length >= 16) {
+    const salt = Array.from(layer.slice(8, 16), (c) =>
+      c.charCodeAt(0).toString(16).padStart(2, '0'),
+    );
+    return `Salted__ + salt ${salt.join('')} + ${layer.length - 16} bytes of ciphertext`;
+  }
+  return layer.length > 120 ? `${layer.slice(0, 120)}…` : layer;
+}
+
+/** "How I found it": a Markdown writeup of the spied run, ready to paste. */
+function writeup(
+  res: SandboxResult,
+  report: CryptoReport,
+  settings: SandboxSettings,
+  spy: SpyResult | null,
+): string {
+  const sections = [];
+  const watched = spy?.sites.length
+    ? [...new Set(spy.sites.map((s) => s.name))].join(', ')
+    : T('wu.noSpy');
+  sections.push({
+    heading: T('wu.run'),
+    body: [
+      T('wu.runBody', { ms: res.ms, limit: settings.timeout }),
+      kvTable(
+        [
+          [T('wu.spied'), watched],
+          [T('wu.mode'), settings.spyMode === 'capture' ? T('wu.capture') : T('wu.log')],
+          [T('wu.pageUrl'), settings.pageUrl || '—'],
+          [T('wu.calls'), String(res.calls.length)],
+        ],
+        [T('wu.what'), T('wu.value')],
+      ),
+    ].join('\n\n'),
+  });
+  const decoded = res.layers.filter((l) => l.type === 'atob');
+  if (decoded.length > 0) {
+    sections.push({
+      heading: T('wu.scriptLayers'),
+      body: [
+        T('wu.scriptLayersBody', { count: decoded.length }),
+        mdCode(
+          'text',
+          decoded
+            .map((l, i) => `atob #${i + 1}: ${layerLine(l.input)}\n  → ${layerLine(l.output)}`)
+            .join('\n'),
+        ),
+      ].join('\n\n'),
+    });
+  }
+  for (const [k, f] of report.found.entries()) {
+    const r = f.result;
+    const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+    sections.push({
+      heading: T('wu.finding', { n: k + 1, fn: f.call.name }),
+      body: [
+        T('wu.captured', { fn: f.call.name, pass: f.passphrase }),
+        T('wu.layers', { n: f.layers }),
+        mdCode('text', f.layerTexts.map((l, i) => `${i}: ${layerLine(l)}`).join('\n')),
+        T('wu.kdf', { hash: r.hash.toUpperCase(), algo: r.algo.toUpperCase() }),
+        kvTable([
+          ['salt', hex(r.salt)],
+          ['key', hex(r.key)],
+          ['iv', hex(r.iv)],
+        ]),
+        T('wu.byHand'),
+        mdCode('sh', `echo '${f.blob}' | ${r.command}`),
+        T('wu.plaintext'),
+        mdCode('text', r.text ?? ''),
+      ].join('\n\n'),
+    });
+  }
+  if (report.found.length === 0) {
+    sections.push({ heading: T('wu.none'), body: T('wu.noneBody') });
+  }
+  return buildWriteup(sections, { title: T('wu.title') });
+}
+
+async function sandboxReport(source: string, settings: SandboxSettings): Promise<Output[]> {
+  const { timeout, pretty } = settings;
+  const spy = settings.spyNames.length ? instrumentSpies(source, settings.spyNames) : null;
+  const code = spy ? spy.code : source;
+  const hook: SandboxHookOptions = {
+    cryptoShim: !bringsCryptoJs(source),
+    ...(spy ? { spyMode: settings.spyMode } : {}),
+  };
+  if (settings.pageUrl || settings.page) {
+    hook.page = {
+      url: settings.pageUrl,
+      title: settings.page?.title ?? '',
+      html: settings.page?.html ?? '',
+      text: settings.page?.text ?? '',
+    };
+  }
+  const res = await runSandbox(code, { timeoutMs: timeout, hook });
   if (res.failure) throw new ToolError(T('error.sandbox', { reason: res.failure }));
   const out: Output[] = [];
+  if (spy && spy.missing.length) {
+    out.push({
+      type: 'note',
+      level: 'warn',
+      text: T('note.spyMissing', { names: spy.missing.join(', ') }),
+    });
+  }
+  const report = await findCrypto(res.calls);
+  for (const [k, f] of report.found.entries()) out.push(...findingBlocks(f, k + 1));
+  for (const u of report.unsolved) {
+    out.push({
+      type: 'note',
+      level: 'warn',
+      text: T('note.unsolved', { fn: u.call.name, layers: u.layers }),
+    });
+    const symmetric = registeredTools().find((t) => t.id === 'symmetric');
+    if (symmetric) {
+      out.push({
+        type: 'actions',
+        actions: [
+          {
+            label: T('open', { tool: toolName(symmetric) }),
+            options: { kdf: 'openssl', kdfHash: 'md5' },
+            open: { tool: symmetric.id, text: u.blob },
+          },
+        ],
+      });
+    }
+  }
+  out.push(...callsTable(res));
 
   const sinks = res.events.filter((e) => e.kind === 'sink');
   const ended = res.timedOut
@@ -379,9 +568,14 @@ async function sandboxReport(text: string, timeout: number, pretty: boolean): Pr
   }
   if (sinks.length > 0) out.push({ type: 'note', level: 'success', text: T('note.sinks') });
 
+  out.push({
+    type: 'text',
+    label: T('label.writeup'),
+    value: writeup(res, report, settings, spy),
+  });
   out.push({ type: 'note', level: 'info', text: T('note.design') });
   out.push({ type: 'note', level: 'info', text: T('note.limits') });
-  out.push(nextSteps(finalCode || text, 'static'));
+  out.push(nextSteps(finalCode || source, 'static'));
   out.push(...analyzers());
   return out;
 }
@@ -425,7 +619,7 @@ export default defineTool({
       ],
       'static',
       {
-        hint: 'Peel only reads the code. Run in the sandbox executes the script once in a throwaway worker with the network cut off, and records every eval, Function, atob, unescape and decodeURIComponent call.',
+        hint: 'Peel only reads the code. Run in the sandbox executes the script once in a sealed frame (no network, no access to this site) and records every eval, Function, atob, unescape and decodeURIComponent call, plus CryptoJS and the functions you name. Running is the fast way: let the script build its key and catch it.',
       },
     ),
     timeout: toggle(
@@ -442,6 +636,28 @@ export default defineTool({
         showIf: (v) => v.mode === 'sandbox',
       },
     ),
+    spy: textOption('Functions to spy', '', {
+      placeholder: 'Ox5f8, decrypt   ·   * for every named function',
+      hint: 'Names of functions to watch (comma separated). Each call is recorded with its arguments, so a key built at run time is caught without reading the code. CryptoJS, JSON.parse and btoa are always watched.',
+      showIf: (v) => v.mode === 'sandbox',
+    }),
+    spyMode: toggle(
+      'Spied functions',
+      [
+        { value: 'log', label: 'Run and record' },
+        { value: 'capture', label: 'Record only (do not run)' },
+      ],
+      'log',
+      {
+        hint: 'Run and record lets the function work and records what it was given and what it returned. Record only takes its arguments and stops it there.',
+        showIf: (v) => v.mode === 'sandbox' && String(v.spy ?? '').trim() !== '',
+      },
+    ),
+    pageUrl: textOption('Page address', '', {
+      placeholder: 'https://challenge.example/page.html',
+      hint: 'What location and document.domain say inside the sandbox, for a script that builds its key from the address of its page.',
+      showIf: (v) => v.mode === 'sandbox',
+    }),
     beautify: bool('Re-indent the result', true, {
       hint: 'Only white space changes; strings, comments and line breaks stay. Code that is short or already readable is left as it is.',
     }),
@@ -483,6 +699,23 @@ export default defineTool({
       expect: 'https://example.invalid/beacon?id=7',
     },
     {
+      label: 'CTF page: the AES key is built at run time and caught on its way into CryptoJS',
+      input: { sample: 'js-deobf-cryptojs.html' },
+      options: { mode: 'sandbox', pageUrl: 'https://vault.ctf.example/' },
+      expect: 'FTF{spied_key_double_b64}',
+    },
+    {
+      label: 'Spy one function (record only): its arguments are the key and the double-base64 blob',
+      input: { sample: 'js-deobf-cryptojs.html' },
+      options: {
+        mode: 'sandbox',
+        pageUrl: 'https://vault.ctf.example/',
+        spy: 'Ox5f8',
+        spyMode: 'capture',
+      },
+      expect: 'vault.ctf.example13412026',
+    },
+    {
       label: 'An endless loop is cut at the time limit',
       input: 'while (true) {}',
       options: { mode: 'sandbox', timeout: '200' },
@@ -512,7 +745,7 @@ export default defineTool({
       reason: T('detect.calls', { count: calls }),
     };
   },
-  async run(text, { mode, timeout, beautify: pretty }) {
+  async run(text, { mode, timeout, beautify: pretty, spy, spyMode, pageUrl }) {
     if (!text.trim()) throw new ToolError(T('error.empty'));
     if (text.length > MAX_INPUT) {
       throw new ToolError(T('error.tooBig', { size: text.length, max: MAX_INPUT }));
@@ -521,12 +754,37 @@ export default defineTool({
     // (the sandbox would just throw a SyntaxError). Route it to its decoder in either mode.
     const encoder = scriptEncoderHint(text);
     if (encoder.length) return encoder;
+    // A pasted page: its inline scripts are the code; the page is what document shows.
+    const page = looksLikeHtml(text) ? readPage(text) : null;
+    if (page && !page.code.trim()) throw new ToolError(T('error.noScript'));
+    const code = page ? page.code : text;
+    const pageNotes: Output[] = page
+      ? [
+          { type: 'note', level: 'info', text: T('note.page', { count: page.inline }) },
+          ...(page.external.length
+            ? [
+                {
+                  type: 'note' as const,
+                  level: 'warn' as const,
+                  text: T('note.external', { list: page.external.join(', ') }),
+                },
+              ]
+            : []),
+        ]
+      : [];
     const body =
       mode === 'sandbox'
-        ? await sandboxReport(text, Number(timeout), pretty)
-        : staticReport(text, pretty);
+        ? await sandboxReport(code, {
+            timeout: Number(timeout),
+            pretty,
+            spyNames: parseSpyNames(spy),
+            spyMode,
+            pageUrl: pageUrl.trim(),
+            page,
+          })
+        : staticReport(code, pretty);
     // Invisible control bytes change what the code means while hiding from every plain view — a
     // real obfuscation trick. Surface them first, above the analysis.
-    return [...controlCharHint(text), ...body];
+    return [...controlCharHint(text), ...pageNotes, ...body];
   },
 });

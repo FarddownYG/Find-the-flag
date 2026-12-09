@@ -2,6 +2,9 @@
  * Page side of the recipe worker. A new bake while one is running terminates the worker (the
  * running bake is abandoned, its promise rejects with BakeCancelled): typing never queues work.
  */
+import type { PageServiceName } from '../core/page-bridge';
+import { servePage } from '../core/page-services';
+import type { PageReply } from '../core/worker-handler';
 import { getLocale } from '../i18n';
 import { runSandbox } from '../tools/forensics/_js-deobf-run';
 import { bake, makeResolver } from './engine';
@@ -17,7 +20,10 @@ export interface BakeRequest {
 }
 
 export type BakeResponse =
-  { id: number; ok: true; result: BakeResult } | { id: number; ok: false; error: string };
+  | { id: number; ok: true; result: BakeResult }
+  | { id: number; ok: false; error: string }
+  /** A custom operation needs the JS sandbox frame, which only the page can make. */
+  | { id: number; pageCall: number; service: PageServiceName; payload: unknown };
 
 export class BakeCancelled extends Error {
   override name = 'BakeCancelled';
@@ -27,6 +33,8 @@ export class Baker {
   private worker: Worker | null = null;
   private seq = 0;
   private pending: { id: number; reject: (e: Error) => void } | null = null;
+  /** Removes the sandbox frames of the running bake when it is cancelled. */
+  private pageWork: AbortController | null = null;
 
   bake(recipe: Recipe, input: Uint8Array, approved: readonly string[]): Promise<BakeResult> {
     this.cancel();
@@ -37,11 +45,26 @@ export class Baker {
       type: 'module',
     }));
     const id = ++this.seq;
+    const pageWork = new AbortController();
+    this.pageWork = pageWork;
     return new Promise<BakeResult>((resolve, reject) => {
       this.pending = { id, reject };
       worker.onmessage = (ev: MessageEvent<BakeResponse>) => {
         const res = ev.data;
         if (res.id !== id) return;
+        if ('pageCall' in res) {
+          const answer = (reply: Omit<PageReply, 'pageReply'>) => {
+            if (this.pending?.id === id) {
+              worker.postMessage({ pageReply: res.pageCall, ...reply } satisfies PageReply);
+            }
+          };
+          servePage(res.service, res.payload, pageWork.signal).then(
+            (result) => answer({ ok: true, result }),
+            (e: unknown) =>
+              answer({ ok: false, error: e instanceof Error ? e.message : String(e) }),
+          );
+          return;
+        }
         this.pending = null;
         if (res.ok) resolve(res.result);
         else reject(new Error(res.error));
@@ -61,6 +84,8 @@ export class Baker {
 
   /** Abandon the running bake (if any) and drop the worker with it. */
   cancel(): void {
+    this.pageWork?.abort();
+    this.pageWork = null;
     if (!this.pending) return;
     this.worker?.terminate();
     this.worker = null;

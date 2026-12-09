@@ -7,6 +7,9 @@
  *  - replaces unescape("…"), decodeURIComponent("…"), String.fromCharCode(…) and atob("…") that
  *    only hold literals by the text they produce,
  *  - opens eval("…") and Function("…")() written as a statement, so the next layer shows up,
+ *  - reads obfuscator.io string arrays (`var _0xa = ['x', 'y']`, with or without the rotation
+ *    function and the plain accessor) and puts the strings back where `_0xa[0]` was used,
+ *  - folds hex literals and integer sums (`-0x1*0x5b3+0x2*0x9f7`) into plain numbers,
  *
  * and starts again, until nothing changes. The decoders are the ones of the Unicode escapes, Char
  * codes, URL and Base64 tools. Whatever needs a real evaluation (a computed key, a loop that
@@ -18,7 +21,16 @@ import { unicodeUnescape } from '../encoding/unicode-escape';
 import { urlDecodeOnce } from '../encoding/url';
 import { lex, quoteJs, type Tok } from './_js-deobf-lex';
 
-export type PeelRule = 'escapes' | 'concat' | 'unescape' | 'uri' | 'fromCharCode' | 'atob' | 'eval';
+export type PeelRule =
+  | 'escapes'
+  | 'concat'
+  | 'unescape'
+  | 'uri'
+  | 'fromCharCode'
+  | 'atob'
+  | 'eval'
+  | 'strArray'
+  | 'numbers';
 
 export interface PeelStep {
   rule: PeelRule;
@@ -519,7 +531,387 @@ function ruleEval(v: View): Edit[] {
   return edits;
 }
 
+// ---------- numbers ----------
+
+const MAX_EXPR = 400;
+const MAX_DEPTH = 40;
+
+interface Parsed {
+  value: number;
+  /** Sig index of the first token after the expression read. */
+  next: number;
+}
+
+/** `-x`, a literal, or ( sum ): the operand that starts at sig index k. */
+function parseUnary(v: View, k: number, depth: number): Parsed | null {
+  if (depth > MAX_DEPTH) return null;
+  if (isPunct(v, k, '-')) {
+    const inner = parseUnary(v, k + 1, depth + 1);
+    return inner && { value: -inner.value, next: inner.next };
+  }
+  if (isPunct(v, k, '(')) {
+    const inner = parseSum(v, k + 1, depth + 1, k);
+    return inner && isPunct(v, inner.next, ')')
+      ? { value: inner.value, next: inner.next + 1 }
+      : null;
+  }
+  if (tokAt(v, k)?.kind !== 'num') return null;
+  const n = integerLiteral(textAt(v, k));
+  return n === null ? null : { value: n, next: k + 1 };
+}
+
+/** unary * unary * …: a `*` whose right side is not a literal ends the product before it. */
+function parseProduct(v: View, k: number, depth: number): Parsed | null {
+  let cur = parseUnary(v, k, depth);
+  while (cur && isPunct(v, cur.next, '*')) {
+    const rhs = parseUnary(v, cur.next + 1, depth);
+    if (!rhs) break;
+    const value = cur.value * rhs.value;
+    if (!Number.isSafeInteger(value)) return null;
+    cur = { value, next: rhs.next };
+  }
+  return cur;
+}
+
+/** product + product - …, left to right; `from` is where the whole expression started. */
+function parseSum(v: View, k: number, depth: number, from: number): Parsed | null {
+  let cur = parseProduct(v, k, depth);
+  while (cur && (isPunct(v, cur.next, '+') || isPunct(v, cur.next, '-'))) {
+    if (cur.next - from > MAX_EXPR) return null;
+    const rhs = parseProduct(v, cur.next + 1, depth);
+    if (!rhs) break;
+    const value = isPunct(v, cur.next, '+') ? cur.value + rhs.value : cur.value - rhs.value;
+    if (!Number.isSafeInteger(value)) return null;
+    cur = { value, next: rhs.next };
+  }
+  return cur;
+}
+
+/** Whether an operand that starts at sig index k is a whole operand: nothing binds it on its left. */
+function operandStart(v: View, k: number): boolean {
+  if (k === 0) return true;
+  const before = tokAt(v, k - 1)!;
+  const text = textAt(v, k - 1);
+  if (before.kind === 'punct') return LOOSE_BEFORE.has(text);
+  return before.kind === 'word' && LOOSE_WORDS.has(text);
+}
+
+/** A pure-integer expression at sig index k that nothing around it can change the meaning of. */
+function foldAt(v: View, k: number): { value: number; next: number } | null {
+  if (!operandStart(v, k)) return null;
+  const parsed = parseSum(v, k, 0, k);
+  if (!parsed || Object.is(parsed.value, -0)) return null;
+  const after = tokAt(v, parsed.next);
+  if (after && (after.kind === 'template' || TIGHT_AFTER.has(textAt(v, parsed.next)))) return null;
+  return parsed;
+}
+
+function ruleNumbers(v: View): Edit[] {
+  const edits: Edit[] = [];
+  for (let k = 0; k < v.sig.length; k++) {
+    const t = tokAt(v, k)!;
+    const mayFold = t.kind === 'num' || isPunct(v, k, '(') || isPunct(v, k, '-');
+    const fold = mayFold ? foldAt(v, k) : null;
+    if (fold) {
+      edits.push({ start: t.start, end: tokAt(v, fold.next - 1)!.end, text: String(fold.value) });
+      k = fold.next - 1;
+      continue;
+    }
+    // A hex literal on its own; `0x1f.toString()` would become a syntax error as `31.toString()`.
+    const text = textAt(v, k);
+    if (t.kind === 'num' && /^0[xX][0-9a-fA-F]+$/.test(text) && !isPunct(v, k + 1, '.')) {
+      const n = Number(text);
+      if (Number.isSafeInteger(n)) edits.push({ start: t.start, end: t.end, text: String(n) });
+    }
+  }
+  return edits;
+}
+
+// ---------- string arrays ----------
+
+interface ArrayDecl {
+  keyword: string;
+  name: string;
+  values: string[];
+  /** Sig index of the keyword, and of the token after the declaration (its `;` included). */
+  start: number;
+  end: number;
+}
+
+const IDENT = /^[A-Za-z_$][\w$]*$/;
+const NOT_A_STATEMENT = new Set(['in', 'instanceof', 'of']);
+
+/** `var NAME = ['a', "b", …];` made only of string literals, at sig index k. */
+function arrayDecl(v: View, k: number): ArrayDecl | null {
+  const keyword = textAt(v, k);
+  if (!['var', 'let', 'const'].includes(keyword) || tokAt(v, k)?.kind !== 'word') return null;
+  const name = textAt(v, k + 1);
+  if (!statementStart(v, k) || tokAt(v, k + 1)?.kind !== 'word' || !IDENT.test(name)) return null;
+  if (!isPunct(v, k + 2, '=') || !isPunct(v, k + 3, '[')) return null;
+  const values: string[] = [];
+  let m = k + 4;
+  while (!isPunct(v, m, ']')) {
+    const t = tokAt(v, m);
+    const value = t ? stringValue(v.src, t) : null;
+    if (value === null) return null;
+    values.push(value);
+    m++;
+    if (isPunct(v, m, ',')) m++;
+    else if (!isPunct(v, m, ']')) return null;
+  }
+  if (values.length === 0) return null;
+  let end = m + 1;
+  if (isPunct(v, end, ';')) end++;
+  else {
+    // Without a `;` the next token must start a new statement (this is not one declarator of many).
+    const next = tokAt(v, end);
+    const ok =
+      !next ||
+      isPunct(v, end, '}') ||
+      (next.kind === 'word' && !NOT_A_STATEMENT.has(textAt(v, end)));
+    if (!ok) return null;
+  }
+  return { keyword, name, values, start: k, end };
+}
+
+const reEscape = (s: string): string => s.replace(/[$()*+.?[\\\]^{|}]/g, '\\$&');
+const ID = '[\\w$]+';
+const NUM = '0[xX][0-9a-fA-F]+|\\d+';
+
+/** The tokens from sig index `from` up to and including the first `;` outside any bracket. */
+function statementEndAt(v: View, from: number): number | null {
+  let depth = 0;
+  for (let k = from; k < v.sig.length && k < from + 150; k++) {
+    const text = tokAt(v, k)!.kind === 'punct' ? textAt(v, k) : '';
+    if (text === '(' || text === '[' || text === '{') depth++;
+    else if (text === ')' || text === ']' || text === '}') depth--;
+    else if (text === ';' && depth === 0) return k + 1;
+    if (depth < 0) return null;
+  }
+  return null;
+}
+
+const joined = (v: View, from: number, to: number): string => {
+  const out: string[] = [];
+  for (let k = from; k < to; k++) out.push(textAt(v, k));
+  return out.join(' ');
+};
+
+/** `arr.push(arr.shift())` as the obfuscators write it, with the array named by group `arr`. */
+const PUSH_SHIFT =
+  '\\k<arr> (?:\\. push|\\[ [\'"]push[\'"] \\]) \\( \\k<arr> (?:\\. shift|\\[ [\'"]shift[\'"] \\]) \\( \\) \\)';
+const LOOP_BODY = `(?:\\{ ${PUSH_SHIFT}(?: ;)? \\}|${PUSH_SHIFT} ;)`;
+
+/** The two rotation functions that are read exactly; the number of rotations is group `a` or `b`. */
+function rotationShapes(name: string): RegExp[] {
+  const call = `\\} (?:\\( ${reEscape(name)} , (?<a>${NUM}) \\) \\)|\\) \\( ${reEscape(name)} , (?<b>${NUM}) \\)) ;`;
+  const classic =
+    `^\\( function \\( (?<arr>${ID}) , (?<n>${ID}) \\) \\{ (?:var|let|const) (?<f>${ID}) = function \\( (?<k>${ID}) \\) \\{ ` +
+    `while \\( -- \\k<k> \\) ${LOOP_BODY} \\} ; \\k<f> \\( \\+\\+ \\k<n> \\) ;? ${call}$`;
+  const simple = `^\\( function \\( (?<arr>${ID}) , (?<n>${ID}) \\) \\{ while \\( \\k<n> -- \\) ${LOOP_BODY} ${call}$`;
+  return [new RegExp(classic), new RegExp(simple)];
+}
+
+/** The rotation that follows the declaration, when it has exactly a known shape: its end and count. */
+function rotationAfter(v: View, d: ArrayDecl): { end: number; count: number } | null {
+  if (!isPunct(v, d.end, '(')) return null;
+  const end = statementEndAt(v, d.end);
+  if (end === null) return null;
+  const text = joined(v, d.end, end);
+  for (const re of rotationShapes(d.name)) {
+    const g = re.exec(text)?.groups;
+    const literal = g?.['a'] ?? g?.['b'];
+    const count = literal === undefined ? null : integerLiteral(literal);
+    if (count !== null) return { end, count };
+  }
+  return null;
+}
+
+interface Accessor {
+  name: string;
+  /** What the code subtracts from the argument (null: the argument is the index itself). */
+  offset: number | null;
+  from: number;
+  to: number;
+}
+
+const ACCESSOR_HEAD = new RegExp(
+  `^(?:function (?<f1>${ID})|(?:var|let|const) (?<f2>${ID}) = function) \\( (?<p>${ID}) \\) \\{ (?<body>.*) \\}(?: ;)?$`,
+);
+
+/** The bodies of a plain accessor: it reads the array and decodes nothing. */
+function accessorBodies(name: string, p: string): RegExp[] {
+  const arr = reEscape(name);
+  const P = reEscape(p);
+  const at = `${arr} \\[ ${P}(?: - (?<n>${NUM}))? \\]`;
+  return [
+    new RegExp(`^return ${at} ;?$`),
+    new RegExp(
+      `^${P} = ${P} - (?<n>${NUM}) ; (?:var|let|const) (?<x>${ID}) = ${arr} \\[ ${P} \\] ; return \\k<x> ;?$`,
+    ),
+    new RegExp(`^${P} = ${P} - (?<n>${NUM}) ; return ${arr} \\[ ${P} \\] ;?$`),
+    new RegExp(`^(?:var|let|const) (?<x>${ID}) = ${at} ; return \\k<x> ;?$`),
+  ];
+}
+
+/** `function G(i){…}` or `var G = function(i){…}` at sig index k that is a plain accessor of `arr`. */
+function accessorAt(v: View, k: number, arr: string): Accessor | null {
+  if (!statementStart(v, k) || tokAt(v, k)?.kind !== 'word') return null;
+  let depth = 0;
+  let to = k;
+  for (; to < v.sig.length && to < k + 60; to++) {
+    const text = tokAt(v, to)!.kind === 'punct' ? textAt(v, to) : '';
+    if (text === '{') depth++;
+    else if (text === '}' && --depth === 0) break;
+  }
+  if (depth !== 0 || to >= v.sig.length || to >= k + 60) return null;
+  const end = isPunct(v, to + 1, ';') ? to + 2 : to + 1;
+  const head = ACCESSOR_HEAD.exec(joined(v, k, end));
+  const g = head?.groups;
+  const name = g?.['f1'] ?? g?.['f2'];
+  if (!g || !name || !g['p'] || !g['body']) return null;
+  for (const re of accessorBodies(arr, g['p'])) {
+    const m = re.exec(g['body']);
+    if (!m) continue;
+    const literal = m.groups?.['n'];
+    const offset = literal === undefined ? null : integerLiteral(literal);
+    if (literal !== undefined && offset === null) return null;
+    return { name, offset, from: k, to: end };
+  }
+  return null;
+}
+
+const ASSIGNS = new Set(['=', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '++', '--']);
+const inside = (ranges: [number, number][], k: number): boolean =>
+  ranges.some(([from, to]) => k >= from && k < to);
+const isPropertyName = (v: View, k: number): boolean => isPunct(v, k - 1, '.');
+
+/** The element index an argument stands for: a number, or a numeric string the engine would read. */
+function argumentIndex(v: View, k: number, offset: number | null): number | null {
+  const t = tokAt(v, k);
+  if (!t || (t.kind !== 'num' && t.kind !== 'string')) return null;
+  let n: number | null;
+  if (t.kind === 'num') n = integerLiteral(textAt(v, k));
+  else {
+    const text = stringValue(v.src, t) ?? '';
+    // arr['0x5'] is not arr[5]: only `i - N` makes the engine read a string as a number.
+    const numeric = offset === null ? /^(?:0|[1-9]\d*)$/ : /^(?:0[xX][0-9a-fA-F]+|\d+)$/;
+    n = numeric.test(text) ? Number(text) : null;
+  }
+  return n === null ? null : n - (offset ?? 0);
+}
+
+/** Whether the word at sig index k is declared again here, or assigned to. */
+function isRebound(v: View, k: number): boolean {
+  const before = tokAt(v, k - 1);
+  const declares =
+    before?.kind === 'word' &&
+    ['var', 'let', 'const', 'function', 'class'].includes(textAt(v, k - 1));
+  return declares || isPunct(v, k + 1, '=');
+}
+
+/** The edits for one array, or null when some use of it is not understood (then nothing changes). */
+function planArray(v: View, d: ArrayDecl): Edit[] | null {
+  const nameAt = d.start + 1;
+  const rotation = rotationAfter(v, d);
+  const owned: [number, number][] = rotation ? [[d.end, rotation.end]] : [];
+  const accessors: Accessor[] = [];
+  for (let k = 0; k < v.sig.length; k++) {
+    if (inside(owned, k)) continue;
+    const a = accessorAt(v, k, d.name);
+    if (a) {
+      accessors.push(a);
+      owned.push([a.from, a.to]);
+    }
+  }
+  const shift = rotation ? rotation.count % d.values.length : 0;
+  const values = [...d.values.slice(shift), ...d.values.slice(0, shift)];
+  const edits: Edit[] = [];
+  let kept = accessors.length > 0;
+  const at = (i: number): Edit['text'] => quoteJs(values[i]!, "'");
+
+  for (let k = 0; k < v.sig.length; k++) {
+    if (k === nameAt || textAt(v, k) !== d.name || tokAt(v, k)!.kind !== 'word') continue;
+    if (inside(owned, k)) continue;
+    if (isPropertyName(v, k)) continue;
+    const index = isPunct(v, k + 1, '[') && isPunct(v, k + 3, ']') ? tokAt(v, k + 2) : undefined;
+    const n = index?.kind === 'num' ? integerLiteral(textAt(v, k + 2)) : null;
+    const after = tokAt(v, k + 4);
+    if (n === null || isRebound(v, k) || (after?.kind === 'punct' && ASSIGNS.has(textAt(v, k + 4))))
+      return null;
+    if (isPunct(v, k - 1, '++') || isPunct(v, k - 1, '--') || isWord(v, k - 1, 'delete'))
+      return null;
+    if (n >= values.length) {
+      kept = true;
+      continue;
+    }
+    edits.push({ start: tokAt(v, k)!.start, end: tokAt(v, k + 3)!.end, text: at(n) });
+  }
+
+  const names = accessors.map((a) => a.name);
+  for (const a of accessors) {
+    if (names.filter((x) => x === a.name).length > 1) continue;
+    let sound = true;
+    const calls: Edit[] = [];
+    for (let k = 0; k < v.sig.length && sound; k++) {
+      if (textAt(v, k) !== a.name || tokAt(v, k)!.kind !== 'word' || inside([[a.from, a.to]], k))
+        continue;
+      if (isPropertyName(v, k) || isWord(v, k - 1, 'new')) continue;
+      if (isRebound(v, k)) {
+        sound = false;
+        break;
+      }
+      const i =
+        isPunct(v, k + 1, '(') && isPunct(v, k + 3, ')') ? argumentIndex(v, k + 2, a.offset) : null;
+      if (i !== null && Number.isInteger(i) && i >= 0 && i < values.length) {
+        calls.push({ start: tokAt(v, k)!.start, end: tokAt(v, k + 3)!.end, text: at(i) });
+      }
+    }
+    if (sound) edits.push(...calls);
+  }
+
+  const first = tokAt(v, d.start)!.start;
+  const last = tokAt(v, d.end - 1)!.end;
+  if (rotation)
+    edits.push({ start: tokAt(v, d.end)!.start, end: tokAt(v, rotation.end - 1)!.end, text: '' });
+  if (!kept) edits.push({ start: first, end: last, text: '' });
+  else if (rotation) {
+    const list = values.map((s) => quoteJs(s, "'")).join(', ');
+    edits.push({ start: first, end: last, text: `${d.keyword} ${d.name} = [${list}];` });
+  }
+  return edits;
+}
+
+/** The names that are declared once: a second `var NAME` (another scope?) makes the array unsafe. */
+function declaredOnce(v: View, name: string): boolean {
+  let count = 0;
+  for (let k = 0; k < v.sig.length; k++) {
+    if (textAt(v, k) !== name || tokAt(v, k)!.kind !== 'word' || isPropertyName(v, k)) continue;
+    const before = tokAt(v, k - 1);
+    if (
+      before?.kind === 'word' &&
+      ['var', 'let', 'const', 'function', 'class'].includes(textAt(v, k - 1))
+    )
+      count++;
+  }
+  return count === 1;
+}
+
+function ruleStrArray(v: View): Edit[] {
+  const edits: Edit[] = [];
+  for (let k = 0; k < v.sig.length; k++) {
+    const d = arrayDecl(v, k);
+    if (!d || !declaredOnce(v, d.name)) continue;
+    const plan = planArray(v, d);
+    if (plan) edits.push(...plan);
+    k = d.end - 1;
+  }
+  return edits;
+}
+
 const RULES: [PeelRule, (v: View) => Edit[]][] = [
+  ['numbers', ruleNumbers],
+  ['strArray', ruleStrArray],
   ['escapes', ruleEscapes],
   ['concat', ruleConcat],
   ['unescape', ruleUnescape],

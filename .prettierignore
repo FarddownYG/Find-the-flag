@@ -14,3 +14,4 @@ src/tools/forensics/_tls-fixtures-extra.ts
 src/tools/forensics/_tls-fixtures-gcm.ts
 src/tools/forensics/_tls-fixtures-3des.ts
 src/tools/forensics/_tls-fixtures-tls13.ts
+public/js-sandbox.html

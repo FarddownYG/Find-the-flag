@@ -1,9 +1,10 @@
 import { ToolError } from './errors';
 import { getLocale, t } from '../i18n';
+import { servePage } from './page-services';
 import { getTool } from './registry';
 import { decodeAudioFileInPage, isAudioFile, prepareInput, type AudioFile } from './prepare';
 import type { AudioInput, ToolResult } from './types';
-import type { RunRequest, RunResponse, WorkerRequest } from './worker-handler';
+import type { PageReply, RunRequest, RunResponse, WorkerRequest } from './worker-handler';
 
 /** What the runner needs from a Worker (a stand-in in Node tests). */
 export type WorkerLike = Pick<Worker, 'postMessage' | 'terminate'> & {
@@ -39,6 +40,8 @@ export class Runner {
   private worker: WorkerLike | null = null;
   private seq = 0;
   private pending: { id: number; reject: (e: Error) => void } | null = null;
+  /** Aborts what the page does for the run in progress (the sandbox frame): fired by cancel(). */
+  private pageWork: AbortController | null = null;
   /** The audio the live worker keeps, by the Blob (and name) it was decoded from. */
   private held: { blob: Blob; name?: string; id: number } | null = null;
   private holds = 0;
@@ -86,9 +89,23 @@ export class Runner {
         postTransferring(worker, { ...base, input: audio, hold }, audio);
       };
 
+      const pageWork = new AbortController();
+      this.pageWork = pageWork;
       worker.onmessage = (ev) => {
         const res = ev.data;
         if (res.id !== id) return;
+        if (res.status === 'page-call') {
+          const answer = (reply: Omit<PageReply, 'pageReply'>) => {
+            if (current())
+              worker.postMessage({ pageReply: res.call, ...reply } satisfies PageReply);
+          };
+          servePage(res.service, res.payload, pageWork.signal).then(
+            (result) => answer({ ok: true, result }),
+            (e: unknown) =>
+              answer({ ok: false, error: e instanceof Error ? e.message : String(e) }),
+          );
+          return;
+        }
         if (this.held?.id !== res.held) this.held = null;
         if (res.status === 'resend' || res.status === 'decode-in-page') {
           if (!isAudioFile(input)) return fail(new Error('The worker asked for an audio input.'));
@@ -138,6 +155,8 @@ export class Runner {
 
   /** Stop the run in progress (its promise rejects with CancelledError) and drop the worker. */
   cancel(): void {
+    this.pageWork?.abort();
+    this.pageWork = null;
     if (!this.pending) return;
     this.worker?.terminate();
     this.worker = null;

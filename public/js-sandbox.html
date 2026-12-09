@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!--
+      Find The Flag — JavaScript deobfuscator sandbox frame.
+
+      Loaded ONLY by the JavaScript deobfuscator, inside <iframe sandbox="allow-scripts"> with NO
+      allow-same-origin, so this document has a null (opaque) origin: it cannot read the site's
+      DOM, cookies or storage. The pasted script never runs here: this page starts it in a blob:
+      worker, which inherits the opaque origin and the CSP below (no network destination at all;
+      eval allowed only for the script under study). The frame relays text messages between the
+      page and that worker, and kills the worker at its own hard limit.
+
+      The inline script is allowed by its hash only (src/tools/forensics/js-sandbox-frame.test.ts
+      checks the hash). Self-gate: opened top-level, or framed without the sandbox, it does nothing.
+    -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'sha256-zU79HP9epnJHXh9NArcGA6lLPQy8M4BcCkThbuvg42M=' 'unsafe-eval'; worker-src blob:; base-uri 'none'; form-action 'none'"
+    />
+    <title>JavaScript sandbox</title>
+  </head>
+  <body>
+    <p id="gate" hidden>This page runs only inside the Find The Flag JavaScript sandbox.</p>
+    <script>
+(function () {
+  'use strict';
+  var sandboxed = false;
+  try {
+    sandboxed = window.origin === 'null' || String(location.origin) === 'null';
+  } catch (e) {
+    sandboxed = true;
+  }
+  if (!sandboxed || window.parent === window) {
+    document.getElementById('gate').hidden = false;
+    return;
+  }
+  var host = window.parent;
+  var worker = null;
+  var hostOrigin = '*';
+  var killer = 0;
+  function tell(m) {
+    host.postMessage(m, hostOrigin);
+  }
+  function kill() {
+    if (worker) worker.terminate();
+    worker = null;
+    clearTimeout(killer);
+  }
+  window.addEventListener('message', function (ev) {
+    if (ev.source !== host) return;
+    var m = ev.data;
+    if (!m || typeof m !== 'object' || typeof m.ftf !== 'string') return;
+    if (m.ftf === 'js-sandbox-boot' && !worker && typeof m.program === 'string') {
+      hostOrigin = ev.origin;
+      try {
+        var url = URL.createObjectURL(new Blob([m.program], { type: 'text/javascript' }));
+        worker = new Worker(url);
+        URL.revokeObjectURL(url);
+      } catch (e) {
+        tell({ ftf: 'js-sandbox-error', message: String(e && e.message ? e.message : e) });
+        return;
+      }
+      worker.onmessage = function (wev) {
+        tell({ ftf: 'js-sandbox-msg', data: wev.data });
+      };
+      worker.onerror = function (wev) {
+        wev.preventDefault();
+        tell({ ftf: 'js-sandbox-error', message: String(wev.message || 'worker error') });
+      };
+      worker.onmessageerror = function () {
+        tell({ ftf: 'js-sandbox-error', message: 'unreadable message' });
+      };
+      // The frame's own hard limit, whatever the page does: the worker never outlives it.
+      var limit = typeof m.hardLimitMs === 'number' ? m.hardLimitMs : 15000;
+      killer = setTimeout(kill, limit);
+    } else if (m.ftf === 'js-sandbox-msg' && worker) {
+      worker.postMessage(m.data);
+    } else if (m.ftf === 'js-sandbox-kill') {
+      kill();
+    }
+  });
+  tell({ ftf: 'js-sandbox-ready' });
+})();
+</script>
+  </body>
+</html>

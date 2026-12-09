@@ -44,7 +44,30 @@ export interface HookEvent {
 export type HookEmit =
   | { t: 'layer'; i: number; layer: HookLayer }
   | { t: 'update'; i: number; output: string; error: string }
-  | { t: 'event'; ev: HookEvent };
+  | { t: 'event'; ev: HookEvent }
+  | { t: 'call'; call: HookCall };
+
+/** One call of a watched function: a spied one, CryptoJS, JSON.parse or btoa. */
+export interface HookCall {
+  name: string;
+  /** Each argument as text (strings as they are, CryptoJS WordArrays as hex, objects as JSON). */
+  args: string[];
+  /** What it returned, as text ('' when it threw or was not run). */
+  ret: string;
+  error: string;
+  /** Capture mode: the function was not run, the call only recorded. */
+  skipped: boolean;
+}
+
+/** The page a script expects around it: where it is served from and what the page holds. */
+export interface HookPage {
+  url?: string;
+  title?: string;
+  /** The page's HTML (scripts removed), for document.body.innerHTML and friends. */
+  html?: string;
+  /** The page's visible text. */
+  text?: string;
+}
 
 export interface HookSnapshot {
   layers: HookLayer[];
@@ -62,6 +85,8 @@ export interface HookSnapshot {
    * custom operations hand their output back this way; the deobfuscator ignores it.
    */
   result: string;
+  /** Calls of watched functions, in order. */
+  calls: HookCall[];
 }
 
 export interface HookControl {
@@ -75,6 +100,16 @@ export interface HookOptions {
   maxLayers?: number;
   maxEvents?: number;
   maxTotal?: number;
+  maxCalls?: number;
+  /**
+   * The spy hook `__ftf_spy__` the instrumented script calls (see _js-deobf-spy.ts): 'log' runs
+   * the function and records arguments and result, 'capture' records the arguments and does not
+   * run it. Absent: no spy hook.
+   */
+  spyMode?: 'log' | 'capture';
+  /** Stand in for CryptoJS when the script uses it without bringing it (recorded, not run). */
+  cryptoShim?: boolean;
+  page?: HookPage;
   emit?: (m: HookEmit) => void;
 }
 
@@ -145,6 +180,11 @@ export function installSandbox(g: object, options?: HookOptions): HookControl {
   let importRewrites = 0;
   let consoleCount = 0;
   let otherCount = 0;
+  const calls: HookCall[] = [];
+  const MAX_CALLS = opt.maxCalls ?? 400;
+  /** At most this many calls of one name: a string decoder called 5000 times must not hide the rest. */
+  const PER_NAME = 40;
+  const perName: Dict = Object.create(null) as Dict;
 
   const COMPILE = [
     'eval',
@@ -469,15 +509,19 @@ export function installSandbox(g: object, options?: HookOptions): HookControl {
       if (typeof handler === 'string') {
         const source = handler;
         const i = begin(name, source);
+        // A setInterval fires again and again: its layer is reported once, on the first tick.
+        let reported = false;
         passed[0] = function (): void {
           try {
             nativeEval(sanitize(source));
           } catch (e) {
-            finish(i, '', str(e));
+            if (!reported) finish(i, '', str(e));
+            reported = true;
             throw e;
           }
           // The value of the code is not returned to anybody by a timer: the layer has no output.
-          finish(i, '', '');
+          if (!reported) finish(i, '', '');
+          reported = true;
         };
       }
       return reflectApply(native as AnyFn, g, passed);
@@ -652,6 +696,62 @@ export function installSandbox(g: object, options?: HookOptions): HookControl {
   if (G['window'] === undefined) replaceEverywhere(g, 'window', g);
   if (G['self'] === undefined) replaceEverywhere(g, 'self', g);
 
+  // The address the page would have had: a script that builds its key from location.hostname or
+  // document.domain gets the one the person gave, not the sandbox's own blob: address.
+  let fakeLocation: Dict | null = null;
+  if (opt.page && typeof opt.page.url === 'string' && opt.page.url) {
+    // Read by hand: a bare V8 context (the unit tests) has no URL class.
+    const m = /^([a-z][a-z0-9+.-]*:)\/\/([^/?#:]*)(?::(\d+))?([^?#]*)(\?[^#]*)?(#.*)?$/i.exec(
+      opt.page.url,
+    );
+    if (m) {
+      const protocol = m[1]!.toLowerCase();
+      const hostname = m[2]!.toLowerCase();
+      const port = m[3] ?? '';
+      const host = port ? hostname + ':' + port : hostname;
+      const pathname = m[4] || '/';
+      const search = m[5] ?? '';
+      const hash = m[6] ?? '';
+      const href = protocol + '//' + host + pathname + search + hash;
+      fakeLocation = {
+        href,
+        origin: protocol + '//' + host,
+        protocol,
+        host,
+        hostname,
+        port,
+        pathname,
+        search,
+        hash,
+        toString(): string {
+          return href;
+        },
+      };
+      replaceEverywhere(g, 'location', fakeLocation);
+    } else {
+      warn('page address not understood: ' + opt.page.url);
+    }
+  }
+  if (!fakeLocation && opt.page) {
+    // A page with no address given: an empty one, the same in every engine (not the worker's own).
+    const blank = 'about:blank';
+    fakeLocation = {
+      href: blank,
+      origin: 'null',
+      protocol: 'about:',
+      host: '',
+      hostname: '',
+      port: '',
+      pathname: 'blank',
+      search: '',
+      hash: '',
+      toString(): string {
+        return blank;
+      },
+    };
+    replaceEverywhere(g, 'location', fakeLocation);
+  }
+
   // document.write(unescape("…")) is the classic, and `document` is read before its argument is
   // evaluated: without it the script would stop before the decoding. There is no page, but what the
   // page would have been given is a layer (it is text: nothing is rendered or run).
@@ -667,11 +767,298 @@ export function installSandbox(g: object, options?: HookOptions): HookControl {
       rename(stub, method);
       return stub;
     };
-    const doc: Dict = { cookie: '', referrer: '', title: '' };
+    const page = opt.page ?? {};
+    const html = typeof page.html === 'string' ? page.html : '';
+    const pageText = typeof page.text === 'string' ? page.text : '';
+    const element = (inner: string, text: string): Dict => ({
+      innerHTML: inner,
+      outerHTML: inner,
+      textContent: text,
+      innerText: text,
+    });
+    const doc: Dict = {
+      cookie: '',
+      referrer: '',
+      title: typeof page.title === 'string' ? page.title : '',
+      body: element(html, pageText),
+      documentElement: element(html, pageText),
+    };
+    if (fakeLocation) {
+      doc['location'] = fakeLocation;
+      doc['URL'] = fakeLocation['href'];
+      doc['documentURI'] = fakeLocation['href'];
+      doc['domain'] = fakeLocation['hostname'];
+    }
     doc['write'] = writer('document.write', 'write');
     doc['writeln'] = writer('document.writeln', 'writeln');
     replaceEverywhere(g, 'document', doc);
   }
+
+  // ---- watched calls: the spy hook, CryptoJS, JSON.parse, btoa ----
+  const isArray = Array.isArray;
+  const jsonStringify = JSON.stringify;
+  const HEX = '0123456789abcdef';
+
+  /** CryptoJS WordArray → hex, read from its fields (nothing of the object is called). */
+  const wordsHex = (words: unknown[], sigBytes: number): string => {
+    let out = '';
+    const n = sigBytes > 4096 ? 4096 : sigBytes;
+    for (let k = 0; k < n; k++) {
+      const w = words[k >>> 2];
+      const b = typeof w === 'number' ? (w >>> (24 - (k % 4) * 8)) & 0xff : 0;
+      out += HEX[b >> 4]! + HEX[b & 15]!;
+    }
+    return n < sigBytes ? out + '…' : out;
+  };
+
+  /** A value as readable text, without ever throwing. */
+  const describe = (v: unknown): string => {
+    try {
+      if (v !== null && typeof v === 'object') {
+        const o = v as Dict;
+        const words = o['words'];
+        const sig = o['sigBytes'];
+        if (isArray(words) && typeof sig === 'number') return 'hex:' + wordsHex(words, sig);
+        const ct = o['ciphertext'];
+        if (ct !== null && typeof ct === 'object') {
+          const salt = o['salt'];
+          return (
+            'CipherParams ciphertext=' +
+            describe(ct) +
+            (salt !== null && typeof salt === 'object' ? ' salt=' + describe(salt) : '')
+          );
+        }
+        const json = jsonStringify(v);
+        if (typeof json === 'string') return json;
+      }
+    } catch {
+      warn('a value could not be described');
+    }
+    return str(v);
+  };
+
+  const recordCall = (
+    name: string,
+    args: unknown[],
+    ret: string,
+    error: string,
+    skipped: boolean,
+  ): void => {
+    if (calls.length >= MAX_CALLS) return;
+    const seen = typeof perName[name] === 'number' ? (perName[name] as number) : 0;
+    if (seen >= PER_NAME) return;
+    perName[name] = seen + 1;
+    const texts: string[] = [];
+    for (let k = 0; k < args.length && k < 8; k++) texts[k] = cap(describe(args[k]));
+    const call: HookCall = { name, args: texts, ret: cap(ret), error: cap(error), skipped };
+    calls[calls.length] = call;
+    const copy: string[] = [];
+    for (let k = 0; k < texts.length; k++) copy[k] = texts[k]!;
+    emit({ t: 'call', call: { name, args: copy, ret: call.ret, error: call.error, skipped } });
+  };
+
+  /** Run `fn` and record the call; a throw is recorded and thrown on. */
+  const watched = (name: string, fn: AnyFn, thisArg: unknown, args: unknown[]): unknown => {
+    let r: unknown;
+    try {
+      r = reflectApply(fn, thisArg, args);
+    } catch (e) {
+      recordCall(name, args, '', str(e), false);
+      throw e;
+    }
+    recordCall(name, args, describe(r), '', false);
+    return r;
+  };
+
+  const spyMode = opt.spyMode;
+  if (spyMode) {
+    // The instrumented script calls this in place of each spied function's body.
+    const spyHook = function (
+      this: unknown,
+      name?: unknown,
+      thisArg?: unknown,
+      argList?: unknown,
+      inner?: unknown,
+    ): unknown {
+      const args: unknown[] = [];
+      const list = argList as ArrayLike<unknown> | null | undefined;
+      const n = list && typeof list.length === 'number' ? list.length : 0;
+      for (let k = 0; k < n && k < 64; k++) args[k] = list![k];
+      const label = str(name);
+      if (spyMode === 'capture' || typeof inner !== 'function') {
+        recordCall(label, args, '', '', true);
+        return undefined;
+      }
+      return watched(label, inner as AnyFn, thisArg, args);
+    };
+    defineProperty(g, '__ftf_spy__', {
+      value: spyHook,
+      writable: false,
+      configurable: false,
+      enumerable: false,
+    });
+  }
+
+  // JSON.parse and btoa: what a script turns into data or encodes is often the secret.
+  const hookCall = (owner: unknown, key: string, label: string): void => {
+    if (owner === null || (typeof owner !== 'object' && typeof owner !== 'function')) return;
+    const native = (owner as Dict)[key];
+    if (typeof native !== 'function') return;
+    const hooked = function (this: unknown, ...args: unknown[]): unknown {
+      const passed: unknown[] = [];
+      for (let k = 0; k < args.length; k++) passed[k] = args[k];
+      return watched(label, native as AnyFn, this, passed);
+    };
+    rename(hooked, key);
+    replaceEverywhere(owner, key, hooked);
+  };
+  hookCall(G['JSON'], 'parse', 'JSON.parse');
+  hookCall(g, 'btoa', 'btoa');
+
+  /**
+   * CryptoJS, when the pasted code brings it: the global is watched, and the ciphers' encrypt /
+   * decrypt and the KDF / hash helpers are recorded (key, ciphertext, result). When the code uses
+   * CryptoJS without bringing it (a <script src> that cannot load here), a stand-in records the
+   * same calls and returns a placeholder: the decryption is then done outside, by the tool.
+   */
+  const CIPHERS = ['AES', 'DES', 'TripleDES', 'Rabbit', 'RC4', 'RC4Drop', 'Blowfish'];
+  const HELPERS = ['PBKDF2', 'EvpKDF', 'MD5', 'SHA1', 'SHA256', 'SHA512', 'HmacSHA256', 'HmacMD5'];
+  const has = (list: string[], k: unknown): boolean => {
+    for (let j = 0; j < list.length; j++) if (list[j] === k) return true;
+    return false;
+  };
+  const wrapCipher = (cipherName: string, cipher: object): object =>
+    new NativeProxy(cipher, {
+      get(target: object, key: string | symbol, receiver: unknown): unknown {
+        const v = reflectGet(target, key, receiver);
+        if ((key === 'encrypt' || key === 'decrypt') && typeof v === 'function') {
+          const label = 'CryptoJS.' + cipherName + '.' + key;
+          return function (this: unknown, ...args: unknown[]): unknown {
+            const passed: unknown[] = [];
+            for (let k = 0; k < args.length; k++) passed[k] = args[k];
+            let r: unknown;
+            try {
+              r = reflectApply(v as AnyFn, this, passed);
+            } catch (e) {
+              recordCall(label, passed, '', str(e), false);
+              throw e;
+            }
+            // A decrypt gives a WordArray: its UTF-8 text is what the person wants to read.
+            let shown = describe(r);
+            try {
+              const enc = (target as Dict)['__ftf_utf8__'];
+              if (key === 'decrypt' && r !== null && typeof r === 'object' && enc) {
+                const text = (r as { toString(e: unknown): unknown }).toString(enc);
+                if (typeof text === 'string' && text) shown = text;
+              }
+            } catch {
+              // not UTF-8: the hex stays
+            }
+            recordCall(label, passed, shown, '', false);
+            return r;
+          };
+        }
+        return v;
+      },
+    });
+
+  let realCrypto: unknown;
+  let cryptoProxy: unknown;
+  let shimUsed = false;
+  const makeShim = (): Dict => {
+    const placeholder = '[decrypted outside the sandbox]';
+    const wordArray = (label: string): Dict => ({
+      toString(): string {
+        return placeholder + ' ' + label;
+      },
+      sigBytes: 0,
+      words: [],
+    });
+    const shim: Dict = {};
+    for (let k = 0; k < CIPHERS.length; k++) {
+      const c = CIPHERS[k]!;
+      shim[c] = {
+        encrypt(...args: unknown[]): Dict {
+          recordCall('CryptoJS.' + c + '.encrypt', args, '', '', true);
+          return wordArray(c);
+        },
+        decrypt(...args: unknown[]): Dict {
+          recordCall('CryptoJS.' + c + '.decrypt', args, '', '', true);
+          return wordArray(c);
+        },
+      };
+    }
+    for (let k = 0; k < HELPERS.length; k++) {
+      const h = HELPERS[k]!;
+      shim[h] = (...args: unknown[]): Dict => {
+        recordCall('CryptoJS.' + h, args, '', '', true);
+        return wordArray(h);
+      };
+    }
+    const codec = (name: string): Dict => ({
+      parse(s: unknown): unknown {
+        return s;
+      },
+      stringify(w: unknown): string {
+        return str(w);
+      },
+      name,
+    });
+    shim['enc'] = { Utf8: codec('Utf8'), Base64: codec('Base64'), Hex: codec('Hex') };
+    shim['mode'] = { CBC: {}, ECB: {}, CFB: {}, OFB: {}, CTR: {} };
+    shim['pad'] = { Pkcs7: {}, NoPadding: {}, ZeroPadding: {} };
+    return shim;
+  };
+  defineProperty(g, 'CryptoJS', {
+    configurable: true,
+    enumerable: false,
+    get(): unknown {
+      if (realCrypto === undefined) {
+        if (!opt.cryptoShim) return undefined;
+        shimUsed = true;
+        realCrypto = makeShim();
+      }
+      if (cryptoProxy) return cryptoProxy;
+      const target = realCrypto;
+      if (target === null || (typeof target !== 'object' && typeof target !== 'function')) {
+        return target;
+      }
+      cryptoProxy = new NativeProxy(target as object, {
+        get(t: object, key: string | symbol, receiver: unknown): unknown {
+          const v = reflectGet(t, key, receiver);
+          if (v === null || (typeof v !== 'object' && typeof v !== 'function')) return v;
+          if (has(CIPHERS, key) && !shimUsed) {
+            try {
+              const enc = (t as Dict)['enc'] as Dict | undefined;
+              defineProperty(v as object, '__ftf_utf8__', {
+                value: enc ? enc['Utf8'] : undefined,
+                configurable: true,
+                enumerable: false,
+              });
+            } catch {
+              warn('CryptoJS.' + str(key) + ' could not be watched');
+            }
+            return wrapCipher(str(key), v as object);
+          }
+          if (has(HELPERS, key) && typeof v === 'function' && !shimUsed) {
+            const label = 'CryptoJS.' + str(key);
+            return function (this: unknown, ...args: unknown[]): unknown {
+              const passed: unknown[] = [];
+              for (let k = 0; k < args.length; k++) passed[k] = args[k];
+              return watched(label, v as AnyFn, this, passed);
+            };
+          }
+          return v;
+        },
+      });
+      return cryptoProxy;
+    },
+    set(v: unknown): void {
+      realCrypto = v;
+      cryptoProxy = undefined;
+      shimUsed = false;
+    },
+  });
 
   // A script must not be able to read the engine's stack frames (they can hold functions).
   try {
@@ -716,7 +1103,15 @@ export function installSandbox(g: object, options?: HookOptions): HookControl {
       }
       const outWarnings: string[] = [];
       for (let k = 0; k < warnings.length; k++) outWarnings[k] = warnings[k]!;
+      const outCalls: HookCall[] = [];
+      for (let k = 0; k < calls.length; k++) {
+        const c = calls[k]!;
+        const args: string[] = [];
+        for (let j = 0; j < c.args.length; j++) args[j] = c.args[j]!;
+        outCalls[k] = { name: c.name, args, ret: c.ret, error: c.error, skipped: c.skipped };
+      }
       return {
+        calls: outCalls,
         layers: outLayers,
         events: outEvents,
         finalCode: lastCode || lastDecoded,

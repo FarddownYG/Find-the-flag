@@ -8,6 +8,7 @@
  * lives in one thread, once. The held input is dropped when another one replaces it (before the
  * new one is decoded), when the page releases it, or with the worker when a run is cancelled.
  */
+import { setPageCaller, type PageServiceName } from './page-bridge';
 import { getTool } from './registry';
 import { ToolError } from './errors';
 import { decodeAudioFile, isAudioFile, lazyFile } from './prepare';
@@ -39,7 +40,15 @@ export interface ReleaseRequest {
   release: true;
 }
 
-export type WorkerRequest = RunRequest | ReleaseRequest;
+/** The page's answer to a page-call of the run in progress (see core/page-bridge.ts). */
+export interface PageReply {
+  pageReply: number;
+  ok: boolean;
+  result?: unknown;
+  error?: string;
+}
+
+export type WorkerRequest = RunRequest | ReleaseRequest | PageReply;
 
 export type RunOutcome =
   | { status: 'ok'; result: unknown }
@@ -47,7 +56,9 @@ export type RunOutcome =
   /** The input to reuse is not here (it never arrived, or failed to decode): send it again. */
   | { status: 'resend' }
   /** Audio only Web Audio can decode, which workers do not have: the page decodes it. */
-  | { status: 'decode-in-page' };
+  | { status: 'decode-in-page' }
+  /** The tool needs something only the page has (an iframe): the page answers with a PageReply. */
+  | { status: 'page-call'; call: number; service: PageServiceName; payload: unknown };
 
 export type RunResponse = RunOutcome & {
   id: number;
@@ -59,13 +70,40 @@ export function createWorkerHandler(
   post: (res: RunResponse) => void,
 ): (req: WorkerRequest) => Promise<void> {
   let held: { id: number; value: unknown } | null = null;
+  let currentId = 0;
+  let calls = 0;
+  const waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  setPageCaller(
+    (service, payload) =>
+      new Promise<unknown>((resolve, reject) => {
+        const call = ++calls;
+        waiting.set(call, { resolve, reject });
+        post({
+          status: 'page-call',
+          call,
+          service,
+          payload,
+          id: currentId,
+          held: held?.id ?? null,
+        });
+      }),
+  );
 
   return async (req) => {
     if ('release' in req) {
       held = null;
       return;
     }
+    if ('pageReply' in req) {
+      const w = waiting.get(req.pageReply);
+      if (!w) return;
+      waiting.delete(req.pageReply);
+      if (req.ok) w.resolve(req.result);
+      else w.reject(new Error(req.error || 'The page could not answer.'));
+      return;
+    }
     const { id, toolId, options, locale } = req;
+    currentId = id;
     const reply = (r: RunOutcome) => post({ ...r, id, held: held?.id ?? null });
     try {
       if (isLocale(locale) && locale !== getLocale()) await setLocale(locale);

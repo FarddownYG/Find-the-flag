@@ -324,6 +324,7 @@ describe('custom operations (sandbox)', () => {
     const base = {
       layers: [],
       events: [],
+      calls: [],
       finalCode: '',
       dropped: 0,
       scriptError: '',

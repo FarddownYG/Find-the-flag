@@ -183,7 +183,7 @@ describe('peel: the rules, one at a time', () => {
     expect(peel(`String.fromCharCode(102, 0x6c, 97, 103)`).code).toBe(`"flag"`);
     expect(peel(`String["fromCharCode"](70, 84, 70)`).code).toBe(`"FTF"`);
     expect(peel(`String.fromCharCode.apply(null, [72, 105])`).code).toBe(`"Hi"`);
-    expect(peel(`String.fromCharCode(65 + 1)`).changed).toBe(false);
+    expect(peel(`String.fromCharCode(65 + 1)`).code).toBe('"B"'); // the sum is folded first
     expect(peel(`String.fromCharCode(x)`).changed).toBe(false);
     // The low 16 bits count: 65601 is 65 + 65536.
     expect(peel(`String.fromCharCode(65601)`).code).toBe(`"A"`);
@@ -353,5 +353,157 @@ describe('beautify', () => {
     const t0 = Date.now();
     beautify(src);
     expect(Date.now() - t0).toBeLessThan(8000);
+  });
+});
+
+describe('peel: string arrays', () => {
+  const ARRAY = "var _0xa1=['FTF{a','b','c',\"d\",'e\\x66','\\u0067'];";
+  const ROTATE = `(function(_0xarr,_0xn){var _0xf=function(_0xk){while(--_0xk){_0xarr['push'](_0xarr['shift']());}};_0xf(++_0xn);}(_0xa1,0x2));`;
+  const READ = `[_0xa1[0x0],_0xa1[1],_0xa1[2],_0xa1[0x3],_0xa1[4],_0xa1[0x5]].join('|')`;
+
+  it('puts the strings back without a rotation, and drops the array', () => {
+    const src = `${ARRAY}\n${READ}`;
+    const r = peel(src);
+    expect(r.code).not.toContain('_0xa1');
+    expect(r.code).toContain("'FTF{a'");
+    expect(rules(src)).toContain('strArray');
+    expect(runInNewContext(r.code)).toBe(runInNewContext(src));
+    expect(runInNewContext(r.code)).toBe('FTF{a|b|c|d|ef|g');
+  });
+
+  it('applies a recognised rotation statically (checked by running the original)', () => {
+    const src = `${ARRAY}\n${ROTATE}\n${READ}`;
+    const r = peel(src);
+    expect(r.code).not.toContain('_0xa1');
+    expect(r.code).not.toContain('push');
+    expect(runInNewContext(r.code)).toBe(runInNewContext(src));
+    expect(runInNewContext(src)).toBe('c|d|ef|g|FTF{a|b');
+  });
+
+  it('reads the while(n--) rotation too, for several counts', () => {
+    for (const n of [0, 1, 5, 6, 13]) {
+      const rot = `(function(a,n){while(n--){a.push(a.shift());}}(_0xa1,${n}));`;
+      const src = `${ARRAY}\n${rot}\n${READ}`;
+      const out = peel(src).code;
+      expect(out, `n=${n}`).not.toContain('_0xa1');
+      expect(runInNewContext(out), `n=${n}`).toBe(runInNewContext(src));
+    }
+  });
+
+  it('leaves everything alone when the rotation is not read exactly', () => {
+    const plain = "var _0xa1=['a','b','c','d'];";
+    const read = '[_0xa1[0],_0xa1[1],_0xa1[3]].join()';
+    const odd = `(function(a,n){while(n--){a['unshift'](a['pop']());}}(_0xa1,2));`;
+    const twice = `(function(a,n){while(n--){a.push(a.shift(),a.shift());}}(_0xa1,2));`;
+    for (const rotation of [odd, twice]) {
+      const src = `${plain}\n${rotation}\n${read}`;
+      expect(rules(src)).not.toContain('strArray');
+      expect(peel(src).changed).toBe(false);
+    }
+  });
+
+  it('leaves an array that is used in another way', () => {
+    const plain = "var _0xa1=['a','b','c','d'];";
+    for (const use of ['_0xa1.reverse();', '_0xa1[1]="x";', 'f(_0xa1);', '_0xa1.length;']) {
+      const src = `${plain}\n${use}\n_0xa1[0]`;
+      expect(peel(src).changed, use).toBe(false);
+    }
+  });
+
+  it('replaces the calls of a plain accessor with an offset', () => {
+    const accessors = [
+      `var _0xg=function(i){i=i-0x10;var x=_0xa1[i];return x;};`,
+      `function _0xg(i){return _0xa1[i-16];}`,
+      `var _0xg=function(i){i=i-0x10;return _0xa1[i];};`,
+    ];
+    for (const accessor of accessors) {
+      const src = `${ARRAY}\n${ROTATE}\n${accessor}\n[_0xg('0x10'),_0xg(0x11),_0xg(18),_0xg(0x13)].join('|')`;
+      const out = peel(src).code;
+      expect(out).not.toMatch(/_0xg\(['0-9]/);
+      expect(runInNewContext(out)).toBe(runInNewContext(src));
+    }
+  });
+
+  it('keeps the accessor calls whose argument is not a literal in range, and the array they need', () => {
+    const src = `${ARRAY}\nvar _0xg=function(i){return _0xa1[i];};\n_0xg(1)+_0xg(k)+_0xg(99)+_0xg('0x1')`;
+    const out = peel(src).code;
+    expect(out).toContain('_0xg(k)');
+    expect(out).toContain('_0xg(99)');
+    expect(out).toContain("_0xg('0x1')"); // arr['0x1'] is not arr[1]
+    expect(out).toContain('var _0xa1=');
+    expect(runInNewContext(`${out.replace('_0xg(k)', '_0xg(2)')}`)).toBe(
+      runInNewContext(src.replace('_0xg(k)', '_0xg(2)')),
+    );
+  });
+
+  it('does not touch an accessor that decodes', () => {
+    const src = `${ARRAY}\nvar _0xg=function(i){i=i-0x10;var x=_0xa1[i];return atob(x);};_0xg(0x10)`;
+    expect(peel(src).code).toContain('_0xg(16)');
+  });
+
+  it('does not rewrite strings, comments or regexes that look like the array', () => {
+    const src = `${ARRAY}\nvar s="_0xa1[0]", r=/_0xa1[1]/, t=\`_0xa1[2]\`; // _0xa1[3]\n_0xa1[1]`;
+    const out = peel(src).code;
+    expect(out).toContain('"_0xa1[0]"');
+    expect(out).toContain('/_0xa1[1]/');
+    expect(out).toContain('`_0xa1[2]`');
+    expect(out).toContain('// _0xa1[3]');
+    expect(out.endsWith("'b'")).toBe(true);
+  });
+});
+
+describe('peel: numbers', () => {
+  it('writes a lone hex literal in decimal', () => {
+    expect(peel('var a=0x1f,b=0xFF,c=0x0;').code).toBe('var a=31,b=255,c=0;');
+    expect(rules('var a=0x1f;')).toEqual(['numbers']);
+  });
+
+  it('leaves a hex literal that is followed by a property access', () => {
+    expect(peel('0x1f.toString(2)').code).toBe('0x1f.toString(2)');
+  });
+
+  it('folds the sums obfuscator.io writes', () => {
+    const src = 'var a=-0x1*0x5b3+0x2*0x9f7+-0x13ab,b=(0x2+0x3)*0x4,c=[-0x5,(-0x1-0x2)];';
+    const out = peel(src).code;
+    expect(out).toBe(`var a=${-1 * 0x5b3 + 2 * 0x9f7 - 0x13ab},b=20,c=[-5,-3];`);
+  });
+
+  it('keeps the value of what it folds and what it must not (checked by the engine)', () => {
+    const exprs = [
+      '1+2*3',
+      '10-2-3',
+      '2*3+4*5',
+      '-(0x2+0x3)*0x2',
+      'x+0x1*0x2',
+      'x-0x1+0x2',
+      '0x1+0x2*x',
+      '(0x1+0x2)*x',
+      '0x8/0x2+0x1',
+      '0x9%0x4+0x1',
+      '0x2**0x3+0x1',
+      '(0x1+0x2).toString()+"a"',
+      '"a"+0x1+0x2',
+      '0x1+0x2+"a"',
+      'x?0x1+0x2:0x3-0x1',
+      '1-(2-3)',
+      '1e3+1',
+      '0.5+0x1',
+    ];
+    for (const e of exprs) {
+      expect(value(peel(e).code), e).toEqual(value(e));
+    }
+    expect(peel('x+0x1*0x2').code).toBe('x+1*2');
+    expect(peel('0x2**0x3+0x1').code).toContain('**');
+  });
+
+  it('does not fold across identifiers, or past the safe integer range', () => {
+    expect(peel('a+1+2').code).toBe('a+1+2');
+    const big = '9007199254740991+1';
+    expect(peel(big).code).toBe(big);
+  });
+
+  it('leaves look-alikes in strings, regexes, comments, templates and identifiers', () => {
+    const src = 'var s="0x1f+0x2", r=/0x1f+0x2/, t=`0x1f`, _0x1f=1; // 0x1f+0x2\n_0x1f';
+    expect(peel(src).code).toBe(src);
   });
 });
