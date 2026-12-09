@@ -10,6 +10,8 @@ test('pasting a frame on the home page suggests the packet decoder', async ({ pa
   await page.locator('.triage-input').fill(SYN);
   const guess = page.locator('.guess', { hasText: 'Packet / frame decoder' });
   await expect(guess).toBeVisible();
+  // Base64 and Hex also accept any hex text: the checksum-validated frame must rank first.
+  await expect(page.locator('.guess .guess-name').first()).toHaveText('Packet / frame decoder');
   await guess.click();
   await expect(page).toHaveURL(/#\/tool\/packet-decode/);
   const out = page.locator('.pane-out');

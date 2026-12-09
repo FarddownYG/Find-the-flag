@@ -93,7 +93,8 @@ export default defineTool({
     try {
       const first = parsePackets(text)[0];
       if (first && looksLikePacket(first)) {
-        return { score: 0.7, options: { start: 'auto' }, reason: T('detect.packet') };
+        // Checksum-validated, so near-certain: it must beat Base64/Hex, which also accept any hex text.
+        return { score: 0.9, options: { start: 'auto' }, reason: T('detect.packet') };
       }
     } catch {
       return null;

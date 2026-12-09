@@ -176,7 +176,7 @@ describe('detect', () => {
   const detect = tool.detect!;
   it('recognises frames and raw headers', () => {
     for (const h of [SYN, ARP, DNS, VLAN, ICMP6, WIKI]) {
-      expect(detect({ text: h, bytes: new Uint8Array() })?.score).toBe(0.7);
+      expect(detect({ text: h, bytes: new Uint8Array() })?.score).toBe(0.9);
     }
   });
   it('stays silent on ordinary hex and text', () => {
