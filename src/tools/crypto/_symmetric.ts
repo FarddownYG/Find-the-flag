@@ -6,6 +6,7 @@
  * What it lacks is written here and tested against the published vectors: DES / 3DES (_des.ts),
  * RC4 (_rc4.ts), and OFB, via the generic modes of _modes.ts.
  */
+import { peelBase64 } from '../../lib/base64-layers';
 import {
   cbc as aesCbc,
   cfb as aesCfb,
@@ -603,6 +604,16 @@ export interface CipherRead {
   data: Uint8Array;
   format: 'hex' | 'base64' | 'raw';
   auto: boolean;
+  /** Base64 decodes done (2+ when a Salted__ blob was base64 more than once). */
+  layers?: number;
+}
+
+/** Base64 text whose deeper layers lead to a Salted__ blob: decode all of them, not just one. */
+function deepSalted(text: string): CipherRead | null {
+  const p = peelBase64(text);
+  return p.salted && p.layers.length > 2
+    ? { data: p.bytes, format: 'base64', auto: false, layers: p.layers.length - 1 }
+    : null;
 }
 
 const isHexDigit = (c: number) =>
@@ -653,6 +664,8 @@ export function readCiphertext(bytes: Uint8Array, format: InFormat): CipherRead 
   if (format === 'hex' || format === 'base64') {
     try {
       const text = utf8Decode(bytes);
+      const deep = format === 'base64' ? deepSalted(text) : null;
+      if (deep) return deep;
       return {
         data: format === 'hex' ? fromHex(text) : fromBase64(text),
         format,
@@ -679,6 +692,8 @@ export function readCiphertext(bytes: Uint8Array, format: InFormat): CipherRead 
     }
     const chars = base64CharCount(text);
     if (chars >= 4 && chars % 4 !== 1) {
+      const deep = deepSalted(text);
+      if (deep) return { ...deep, auto: true };
       return { data: fromBase64(text.replace(/[\r\n]+/g, '')), format: 'base64', auto: true };
     }
   }

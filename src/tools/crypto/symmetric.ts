@@ -374,7 +374,8 @@ async function decrypt(bytes: Uint8Array, o: Settings): Promise<Output[]> {
     filename: 'decrypted.bin',
   });
 
-  const readFormat = FORMAT_NAME[read.format]();
+  const readFormat =
+    FORMAT_NAME[read.format]() + (read.layers && read.layers > 1 ? ` ×${read.layers}` : '');
   const rows = summary(p);
   rows.push([T('kv.read'), read.auto ? T('value.read.auto', { format: readFormat }) : readFormat]);
   if (isPadded(p.algo, p.mode)) {
@@ -866,7 +867,9 @@ export default defineTool({
     },
   ],
   detect({ text, bytes }) {
-    const salted = text ? /^\s*U2FsdGVkX1/.test(text) : splitSalted(bytes.subarray(0, 16)) !== null;
+    const salted = text
+      ? /^\s*(?:U2FsdGVkX1|VTJGc2RHVmtYM)/.test(text)
+      : splitSalted(bytes.subarray(0, 16)) !== null;
     if (!salted) return null;
     return { score: 0.9, options: { kdf: 'openssl' }, reason: T('detect.salted') };
   },

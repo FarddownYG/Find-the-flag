@@ -444,6 +444,14 @@ describe('decrypts what openssl enc produced', () => {
     expect(resultToText(out)).toContain('(from the Salted__ header)');
   });
 
+  it('Salted__ base64 twice (CryptoJS output base64-encoded again) is peeled twice', async () => {
+    const twice = toBase64(utf8Encode(F.SALTED_MD5));
+    expect(tool.detect?.({ text: twice, bytes: utf8Encode(twice) } as never)).not.toBeNull();
+    const out = await run(twice, { kdf: 'openssl', kdfHash: 'md5', key: F.PASSPHRASE });
+    expect(utf8Decode(bytesOf(out))).toBe(F.PLAINTEXT);
+    expect(resultToText(out)).toContain('×2');
+  });
+
   it('Salted__ as a binary file (what `openssl enc` writes without -a)', async () => {
     const file = fromBase64(F.SALTED_PBKDF2);
     expect(utf8Decode(file.subarray(0, 8))).toBe('Salted__');
