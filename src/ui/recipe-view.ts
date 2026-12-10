@@ -45,6 +45,7 @@ import {
 } from '../recipe/types';
 import { clear, copyText, debounce, downloadBytes, h } from './dom';
 import { hexView } from './outputs';
+import { createRecipeDnd, type DragSource } from './recipe-dnd';
 
 const LIBRARY_KEY = 'ftf.recipe.custom';
 /** Characters of text output drawn at once (the rest is a download away). */
@@ -128,7 +129,6 @@ export function renderRecipe(main: HTMLElement, payload: string): () => void {
   let viewChosen = false;
   let result: BakeResult | null = null;
   let inputError = '';
-  let dragFrom: number | null = null;
 
   const approvedIds = (): string[] =>
     recipe.custom
@@ -180,6 +180,22 @@ export function renderRecipe(main: HTMLElement, payload: string): () => void {
   const opList = h('div', { class: 'rw-oplist' });
   const stepList = h('ol', { class: 'rw-steps', 'aria-label': t('ui.recipe.recipe') });
   const recipeEmpty = h('p', { class: 'empty rw-empty' }, t('ui.recipe.empty'));
+  const recipeCol = h(
+    'section',
+    { class: 'rw-col rw-col-recipe', 'aria-label': t('ui.recipe.recipe') },
+    h('h2', { class: 'rw-col-title' }, t('ui.recipe.recipe')),
+    recipeEmpty,
+    stepList,
+    h('p', { class: 'fine rw-keys' }, t('ui.recipe.keys')),
+  );
+  const dnd = createRecipeDnd({
+    list: stepList,
+    zone: recipeCol,
+    onDrop: (source: DragSource, index: number) => {
+      if (source.kind === 'op') addStep(source.id, index);
+      else moveStep(source.index, index > source.index ? index - 1 : index);
+    },
+  });
   const inputArea = h('textarea', {
     class: 'rw-input',
     spellcheck: false,
@@ -317,17 +333,30 @@ export function renderRecipe(main: HTMLElement, payload: string): () => void {
                 'li',
                 { class: 'rw-op' },
                 h(
+                  'span',
+                  {
+                    class: 'rw-grip',
+                    'aria-hidden': 'true',
+                    onpointerdown: (ev: PointerEvent) =>
+                      dnd.begin(ev, { kind: 'op', id: op.id }, op.name),
+                  },
+                  '⋮⋮',
+                ),
+                h(
                   'button',
                   {
                     type: 'button',
                     class: 'rw-op-add',
                     title: op.description,
-                    draggable: true,
                     'data-op': op.id,
-                    onclick: () => addStep(op.id),
-                    ondragstart: (ev: DragEvent) => {
-                      ev.dataTransfer?.setData('text/x-ftf-op', op.id);
-                      if (ev.dataTransfer) ev.dataTransfer.effectAllowed = 'copy';
+                    onclick: () => {
+                      if (!dnd.swallowClick()) addStep(op.id);
+                    },
+                    // A mouse drags from the whole row; touch keeps the row for scrolling and
+                    // drags from the handle.
+                    onpointerdown: (ev: PointerEvent) => {
+                      if (ev.pointerType === 'mouse')
+                        dnd.begin(ev, { kind: 'op', id: op.id }, op.name);
                     },
                     onkeydown: (ev: KeyboardEvent) => moveInList(ev),
                   },
@@ -474,7 +503,6 @@ export function renderRecipe(main: HTMLElement, payload: string): () => void {
       {
         class: `rw-step${step.disabled ? ' is-disabled' : ''}${op?.custom ? ' is-custom' : ''}`,
         tabindex: '0',
-        draggable: true,
         'aria-label': `${i + 1}. ${op?.name ?? step.op}`,
         'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown Delete D I',
         onkeydown: (ev: KeyboardEvent) => {
@@ -487,32 +515,20 @@ export function renderRecipe(main: HTMLElement, payload: string): () => void {
           else return;
           ev.preventDefault();
         },
-        ondragstart: (ev: DragEvent) => {
-          if (ev.target !== card) return;
-          dragFrom = i;
-          ev.dataTransfer?.setData('text/x-ftf-step', String(i));
-          if (ev.dataTransfer) ev.dataTransfer.effectAllowed = 'move';
-          card.classList.add('is-dragging');
-        },
-        ondragend: () => {
-          dragFrom = null;
-          card.classList.remove('is-dragging');
-        },
-        ondragover: (ev: DragEvent) => {
-          ev.preventDefault();
-          card.classList.add('is-drop');
-        },
-        ondragleave: () => card.classList.remove('is-drop'),
-        ondrop: (ev: DragEvent) => {
-          ev.preventDefault();
-          ev.stopPropagation();
-          card.classList.remove('is-drop');
-          dropAt(ev, i);
-        },
       },
       h(
         'div',
-        { class: 'rw-step-head' },
+        {
+          class: 'rw-step-head',
+          // The handle drags with any pointer; a mouse can also take the card by its title bar.
+          onpointerdown: (ev: PointerEvent) => {
+            const target = ev.target as HTMLElement;
+            const onGrip = !!target.closest('.rw-grip');
+            if (!onGrip && (ev.pointerType !== 'mouse' || target.closest('button, input, select')))
+              return;
+            dnd.begin(ev, { kind: 'step', index: i }, op?.name ?? step.op);
+          },
+        },
         h('span', { class: 'rw-grip', 'aria-hidden': 'true' }, '⋮⋮'),
         h('span', { class: 'rw-step-num' }, String(i + 1)),
         h('span', { class: 'rw-step-name' }, op?.name ?? step.op),
@@ -554,12 +570,6 @@ export function renderRecipe(main: HTMLElement, payload: string): () => void {
     else s.disabled = true;
     changed(true);
     focusStep(i);
-  }
-
-  function dropAt(ev: DragEvent, at: number): void {
-    const opId = ev.dataTransfer?.getData('text/x-ftf-op');
-    if (opId) return addStep(opId, at);
-    if (dragFrom !== null) moveStep(dragFrom, at);
   }
 
   function paramFields(op: AnyOp, step: RecipeStep): HTMLElement | null {
@@ -659,12 +669,6 @@ export function renderRecipe(main: HTMLElement, payload: string): () => void {
       err.textContent = r?.status === 'error' ? r.error : '';
     });
   }
-
-  stepList.addEventListener('dragover', (ev) => ev.preventDefault());
-  stepList.addEventListener('drop', (ev) => {
-    ev.preventDefault();
-    dropAt(ev, recipe.steps.length);
-  });
 
   // ------------------------------------------------------------ review banner
 
@@ -1174,14 +1178,7 @@ export function renderRecipe(main: HTMLElement, payload: string): () => void {
         opSearch,
         opList,
       ),
-      h(
-        'section',
-        { class: 'rw-col rw-col-recipe', 'aria-label': t('ui.recipe.recipe') },
-        h('h2', { class: 'rw-col-title' }, t('ui.recipe.recipe')),
-        recipeEmpty,
-        stepList,
-        h('p', { class: 'fine rw-keys' }, t('ui.recipe.keys')),
-      ),
+      recipeCol,
       h(
         'section',
         { class: 'rw-col rw-col-io' },
@@ -1284,6 +1281,7 @@ export function renderRecipe(main: HTMLElement, payload: string): () => void {
   void bakeNow();
 
   return () => {
+    dnd.dispose();
     baker.dispose();
     window.removeEventListener('keydown', onKey, true);
     if (dialog.open) dialog.close();

@@ -2293,9 +2293,6 @@ tr.is-hl td:first-child {
 .rw-step.is-inspected {
   border-left-color: var(--signal);
 }
-.rw-step.is-drop {
-  box-shadow: 0 -2px 0 var(--sea);
-}
 .rw-step.is-dragging {
   opacity: 0.4;
 }
@@ -2574,5 +2571,57 @@ tr.is-hl td:first-child {
   }
   .rw-keys {
     display: none;
+  }
+}
+
+/* Recipe drag and drop (src/ui/recipe-dnd.ts): pointer-driven, so it works with mouse, touch
+   and pen. The handle takes touch gestures (touch-action: none); the rest of a row scrolls. */
+.rw-grip {
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  padding: 2px 4px;
+  margin: -2px 0;
+}
+.rw-op > .rw-grip {
+  color: var(--faint);
+  letter-spacing: -2px;
+  font-size: var(--fs-0);
+}
+.rw-step-head {
+  cursor: grab;
+}
+.rw-step-head :is(button, input, select) {
+  cursor: pointer;
+}
+.rw-dragging,
+.rw-dragging * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+.rw-drop-line {
+  list-style: none;
+  height: 0;
+  margin: -3px 0;
+  border-top: 2px solid var(--signal);
+}
+.rw-drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 1000;
+  pointer-events: none;
+  padding: 4px 10px;
+  background: var(--raised);
+  border: 1px solid var(--signal);
+  border-radius: var(--radius);
+  font-weight: 600;
+  font-stretch: 87.5%;
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  .rw-grip {
+    padding: 8px 10px;
+    margin: -8px -4px -8px -8px;
   }
 }

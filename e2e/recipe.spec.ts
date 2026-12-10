@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 // The recipe workshop in a real browser: the bake runs in its worker, custom operations in the
 // JS sandbox (a blob: worker in a null-origin frame the page makes when the recipe worker asks). Fixtures are made
@@ -296,4 +296,120 @@ test('export and import JSON; a malformed file is refused with a reason', async 
   await importer.setInputFiles(file);
   await expect(steps(page)).toHaveCount(3);
   await expect(output(page)).toHaveText('ftf_recipe_7c1d');
+});
+
+/** Press on `from`, move past the drag threshold, then release over `to` (real mouse events). */
+async function mouseDrag(page: Page, from: Locator, to: Locator, where: 'top' | 'bottom' = 'top') {
+  await from.scrollIntoViewIfNeeded();
+  const a = (await from.boundingBox())!;
+  const b = (await to.boundingBox())!;
+  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(a.x + a.width / 2 + 8, a.y + a.height / 2 + 8, { steps: 4 });
+  const y = where === 'top' ? b.y + 4 : b.y + b.height - 4;
+  await page.mouse.move(b.x + b.width / 2, y, { steps: 12 });
+  await page.mouse.up();
+}
+
+const names = (page: Page) => page.locator('.rw-step-name').allTextContents();
+
+test('drag and drop with the mouse: an operation into place, a step to a new position', async ({
+  page,
+  baseURL,
+}) => {
+  const w = await open(page, baseURL);
+  await page.locator('.rw-input').fill('hello');
+  await add(page, 'To Upper Case');
+  await add(page, 'Reverse');
+  await page.locator('.rw-search').fill('');
+
+  // From the list (the whole row takes a mouse drag) to between the two steps.
+  await mouseDrag(page, page.locator('.rw-op-add', { hasText: 'To Base64' }), steps(page).nth(1));
+  await expect.poll(() => names(page)).toEqual(['To Upper Case', 'To Base64', 'Reverse']);
+  await expect(output(page)).toHaveText('=8ETMVES');
+
+  // A step by its title bar, to the top; then by its handle, to the end.
+  await mouseDrag(page, steps(page).nth(2).locator('.rw-step-name'), steps(page).nth(0));
+  await expect.poll(() => names(page)).toEqual(['Reverse', 'To Upper Case', 'To Base64']);
+  await mouseDrag(page, steps(page).nth(0).locator('.rw-grip'), steps(page).nth(2), 'bottom');
+  await expect.poll(() => names(page)).toEqual(['To Upper Case', 'To Base64', 'Reverse']);
+
+  // A plain click still adds exactly one step; a drag released outside the recipe adds none.
+  await page.locator('.rw-op-add', { hasText: 'To Hex' }).click();
+  await expect(steps(page)).toHaveCount(4);
+  await mouseDrag(
+    page,
+    page.locator('.rw-op-add', { hasText: 'From Hex' }),
+    page.locator('.rw-input'),
+  );
+  await expect(steps(page)).toHaveCount(4);
+  // Escape abandons a drag in progress.
+  const atbash = page.locator('.rw-op-add', { hasText: 'Atbash' });
+  await atbash.scrollIntoViewIfNeeded();
+  const box = (await atbash.boundingBox())!;
+  await page.mouse.move(box.x + 10, box.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 30, box.y + 30, { steps: 4 });
+  await expect(page.locator('.rw-drag-ghost')).toHaveText('Atbash');
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(page.locator('.rw-drag-ghost')).toHaveCount(0);
+  await expect(steps(page)).toHaveCount(4);
+  // The parameter inputs of a card are plain inputs again (text can be selected with the mouse).
+  expect(await steps(page).first().getAttribute('draggable')).toBeNull();
+  expect(w.errors).toEqual([]);
+});
+
+test.describe('on a touch screen', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  /** A finger on `from`'s handle, slid to `to` (CDP touch events: pointerType "touch"). */
+  async function touchDrag(page: Page, from: Locator, to: Locator) {
+    await from.scrollIntoViewIfNeeded();
+    const a = (await from.boundingBox())!;
+    const session = await page.context().newCDPSession(page);
+    const point = (x: number, y: number) => [{ x, y, id: 1 }];
+    const x = a.x + a.width / 2;
+    let y = a.y + a.height / 2;
+    await session.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: point(x, y),
+    });
+    for (let i = 0; i < 4; i++) {
+      y += 3;
+      await session.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: point(x, y),
+      });
+    }
+    const b = (await to.boundingBox())!;
+    const tx = b.x + b.width / 2;
+    const ty = b.y + 4;
+    for (let i = 1; i <= 10; i++) {
+      await session.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: point(x + ((tx - x) * i) / 10, y + ((ty - y) * i) / 10),
+      });
+    }
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await session.detach();
+  }
+
+  test('a finger drags an operation and a step by their handles', async ({ page, baseURL }) => {
+    const w = await open(page, baseURL);
+    await page.locator('.rw-input').fill('hello');
+    await add(page, 'To Upper Case');
+    await add(page, 'Reverse');
+    await page.locator('.rw-search').fill('');
+    await touchDrag(
+      page,
+      page.locator('.rw-op', { hasText: 'To Base64' }).locator('.rw-grip'),
+      steps(page).nth(1),
+    );
+    await expect.poll(() => names(page)).toEqual(['To Upper Case', 'To Base64', 'Reverse']);
+    await touchDrag(page, steps(page).nth(2).locator('.rw-grip'), steps(page).nth(0));
+    await expect.poll(() => names(page)).toEqual(['Reverse', 'To Upper Case', 'To Base64']);
+    await expect(output(page)).toHaveText('T0xMRUg=');
+    expect(w.errors).toEqual([]);
+  });
 });
