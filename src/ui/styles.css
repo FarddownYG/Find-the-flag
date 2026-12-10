@@ -873,6 +873,43 @@ tr.is-hl td {
 tr.is-hl td:first-child {
   box-shadow: inset 2px 0 0 var(--signal);
 }
+/* Sortable headers: the whole cell is a button, the arrow shows the active column and direction. */
+th {
+  padding: 0;
+}
+.th-btn {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  padding: 4px 10px;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.th-btn:hover {
+  color: var(--fg);
+}
+th[aria-sort='ascending'] .th-btn,
+th[aria-sort='descending'] .th-btn {
+  color: var(--fg);
+}
+.th-sort {
+  color: var(--signal);
+}
+.out-colfilter {
+  font-size: var(--fs-0);
+  padding: 3px 6px;
+  max-width: 16ch;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  color: inherit;
+}
 
 .kv {
   display: grid;

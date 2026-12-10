@@ -426,6 +426,16 @@ export default defineTool({
         T('col.status'),
       ],
       rows,
+      // Emphasise the entries the attacks can actually open (ZipCrypto, long enough).
+      highlight: info.entries.flatMap((e, i) =>
+        e.encrypted &&
+        !e.aes &&
+        e.dataStart >= 0 &&
+        (e.method === 0 || e.method === 8) &&
+        e.csize >= ZIPCRYPTO_HEADER + 12
+          ? [i]
+          : [],
+      ),
     });
 
     const aesCount = info.entries.filter((e) => e.aes).length;

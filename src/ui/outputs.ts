@@ -259,34 +259,78 @@ function filterBox(onInput: (q: string) => void): HTMLInputElement {
 
 const LONG_TOKEN = /\S{25,}/;
 const SHORT_CELL = 24;
+/** A column with at least 2 and at most this many distinct values gets a dropdown filter. */
+const ENUM_MAX = 12;
+
+/** One body cell, with its short/long wrapping class and flag highlighting. */
+function td(c: string | number, ctx: OutputContext): HTMLElement {
+  const text = String(c);
+  // Short values (offsets, dates, sizes) stay on one line and only long tokens (hashes, base64,
+  // URLs) break mid-word; a table wider than the pane scrolls instead.
+  const cls = text.length <= SHORT_CELL ? 'td-short' : LONG_TOKEN.test(text) ? 'td-long' : null;
+  return h('td', cls ? { class: cls } : null, ...flagged(text, ctx));
+}
+
+/** Compare two cells: numeric when both parse as numbers (sizes, counts), else natural order. */
+function cellCmp(a: string | number, b: string | number): number {
+  const sa = String(a).trim();
+  const sb = String(b).trim();
+  const na = Number(sa.replace(/[, ]/g, ''));
+  const nb = Number(sb.replace(/[, ]/g, ''));
+  if (sa !== '' && sb !== '' && Number.isFinite(na) && Number.isFinite(nb)) return na - nb;
+  return sa.localeCompare(sb, undefined, { numeric: true, sensitivity: 'base' });
+}
 
 function tableBlock(o: Extract<Output, { type: 'table' }>, ctx: OutputContext): HTMLElement {
   const tbody = h('tbody');
   const hl = new Set(o.highlight ?? []);
-  const meta = h('span', null, `${o.rows.length} rows`);
+  const meta = h('span', null, t('ui.out.rows', { count: o.rows.length }));
+  const big = o.rows.length >= FILTER_MIN_ROWS;
+
+  // Filter and sort state.
   let query = '';
+  let rx: RegExp | null = null;
+  const colPick: string[] = o.columns.map(() => ''); // per-column exact value, '' = any
+  let sortCol = -1;
+  let sortDir: 1 | -1 = 1;
+
+  // Distinct values per column: a small set (an enum like method / encryption / status) earns a
+  // dropdown that filters to exactly that value — "only stored", "only attackable", and so on.
+  const distinct = o.columns.map((_, c) => {
+    const vals = new Set<string>();
+    for (const r of o.rows) vals.add(String(r[c] ?? ''));
+    return vals;
+  });
+  const isEnum = (c: number) =>
+    distinct[c]!.size >= 2 && distinct[c]!.size <= ENUM_MAX && distinct[c]!.size < o.rows.length;
+
+  const matches = (r: (string | number)[]) => {
+    if (!query && !rx) return true;
+    const joined = r.map((c) => String(c)).join(' ');
+    return rx ? rx.test(joined) : joined.toLowerCase().includes(query);
+  };
+  const view = () => {
+    let rows = o.rows
+      .map((r, i) => ({ r, i }))
+      .filter(({ r }) => matches(r))
+      .filter(({ r }) => colPick.every((f, c) => !f || String(r[c] ?? '') === f));
+    if (sortCol >= 0) {
+      rows = rows.slice().sort((a, b) => cellCmp(a.r[sortCol]!, b.r[sortCol]!) * sortDir);
+    }
+    return rows;
+  };
+
+  const ths: HTMLElement[] = [];
   const fill = (n: number) => {
     clear(tbody);
-    const rows = o.rows
-      .map((r, i) => ({ r, i }))
-      .filter(({ r }) => !query || r.some((c) => String(c).toLowerCase().includes(query)));
-    meta.textContent = query
-      ? t('ui.out.rowsOf', { shown: rows.length, count: o.rows.length })
-      : t('ui.out.rows', { count: o.rows.length });
+    const rows = view();
+    meta.textContent =
+      rows.length === o.rows.length
+        ? t('ui.out.rows', { count: o.rows.length })
+        : t('ui.out.rowsOf', { shown: rows.length, count: o.rows.length });
     for (const { r, i } of rows.slice(0, n)) {
       tbody.append(
-        h(
-          'tr',
-          { class: hl.has(i) ? 'is-hl' : undefined },
-          ...r.map((c) => {
-            const text = String(c);
-            // Short values (offsets, dates, sizes) stay on one line and only long tokens (hashes,
-            // base64, URLs) break mid-word; a table wider than the pane scrolls instead.
-            const cls =
-              text.length <= SHORT_CELL ? 'td-short' : LONG_TOKEN.test(text) ? 'td-long' : null;
-            return h('td', cls ? { class: cls } : null, ...flagged(text, ctx));
-          }),
-        ),
+        h('tr', { class: hl.has(i) ? 'is-hl' : undefined }, ...r.map((c) => td(c, ctx))),
       );
     }
     if (rows.length > n) {
@@ -302,31 +346,118 @@ function tableBlock(o: Extract<Output, { type: 'table' }>, ctx: OutputContext): 
         ),
       );
     }
+    ths.forEach((th, c) =>
+      th.setAttribute(
+        'aria-sort',
+        c === sortCol ? (sortDir === 1 ? 'ascending' : 'descending') : 'none',
+      ),
+    );
   };
+
+  // Sortable header: click cycles ascending -> descending -> none.
+  const headRow = h(
+    'tr',
+    null,
+    ...o.columns.map((c, ci) => {
+      const arrow = h('span', { class: 'th-sort', 'aria-hidden': 'true' }, '');
+      const th = h(
+        'th',
+        { 'aria-sort': 'none' },
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'th-btn',
+            title: t('ui.out.sortBy', { col: c }),
+            onclick: () => {
+              if (sortCol === ci) {
+                if (sortDir === 1) sortDir = -1;
+                else sortCol = -1;
+              } else {
+                sortCol = ci;
+                sortDir = 1;
+              }
+              ths.forEach((t2, k) => {
+                const a = t2.querySelector('.th-sort')!;
+                a.textContent = k === sortCol ? (sortDir === 1 ? ' ▲' : ' ▼') : '';
+              });
+              fill(ROW_LIMIT);
+            },
+          },
+          c,
+          arrow,
+        ),
+      );
+      ths.push(th);
+      return th;
+    }),
+  );
+
   fill(ROW_LIMIT);
-  const tsv = () => [o.columns, ...o.rows].map((r) => r.join('\t')).join('\n');
+
+  const tsv = () => [o.columns, ...view().map(({ r }) => r)].map((r) => r.join('\t')).join('\n');
   const copy: HTMLButtonElement = button(t('ui.out.copyTsv'), () => copyText(tsv(), copy));
-  const filter =
-    o.rows.length >= FILTER_MIN_ROWS
-      ? filterBox((q) => {
-          query = q;
+
+  // A search that also accepts a /regex/ (name globs, CRC patterns...).
+  const search = h('input', {
+    type: 'search',
+    class: 'out-filter',
+    placeholder: t('ui.out.filterRegex'),
+    'aria-label': t('ui.out.filterLabel'),
+    spellcheck: false,
+    oninput: (e: Event) => {
+      const raw = (e.target as HTMLInputElement).value.trim();
+      const m = raw.match(/^\/(.+)\/([a-z]*)$/);
+      rx = null;
+      query = '';
+      if (m) {
+        try {
+          rx = new RegExp(m[1]!, m[2]);
+        } catch {
+          query = raw.toLowerCase();
+        }
+      } else query = raw.toLowerCase();
+      fill(ROW_LIMIT);
+    },
+  }) as HTMLInputElement;
+
+  const selects = o.columns.flatMap((c, ci) => {
+    if (!isEnum(ci)) return [];
+    const sel = h(
+      'select',
+      {
+        class: 'out-colfilter',
+        'aria-label': t('ui.out.filterCol', { col: c }),
+        onchange: (e: Event) => {
+          colPick[ci] = (e.target as HTMLSelectElement).value;
           fill(ROW_LIMIT);
-        })
-      : null;
+        },
+      },
+      h('option', { value: '' }, t('ui.out.colAll', { col: c })),
+      ...[...distinct[ci]!].sort().map((v) => h('option', { value: v }, v || '—')),
+    ) as HTMLSelectElement;
+    return [sel];
+  });
+
+  const reset = button(t('ui.out.reset'), () => {
+    query = '';
+    rx = null;
+    sortCol = -1;
+    sortDir = 1;
+    colPick.fill('');
+    search.value = '';
+    for (const s of selects) (s as HTMLSelectElement).value = '';
+    for (const th of ths) th.querySelector('.th-sort')!.textContent = '';
+    fill(ROW_LIMIT);
+  });
+
+  // Tiny tables stay plain; filters and dropdowns only appear once rows pile up. Headers always sort.
+  const actions: Child[] = big ? [search, ...selects, reset, copy] : [copy];
   return h(
     'section',
     { class: 'out out-table' },
-    header(o.label, meta, [filter, copy]),
-    h(
-      'div',
-      { class: 'table-scroll' },
-      h(
-        'table',
-        null,
-        h('thead', null, h('tr', null, ...o.columns.map((c) => h('th', null, c)))),
-        tbody,
-      ),
-    ),
+    header(o.label, meta, actions),
+    h('div', { class: 'table-scroll' }, h('table', null, h('thead', null, headRow), tbody)),
   );
 }
 
