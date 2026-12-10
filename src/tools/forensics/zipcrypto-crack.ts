@@ -18,10 +18,12 @@ import { crc32, deflateScan } from '../../lib/signatures';
 import {
   decryptFromState,
   type KeyState,
+  keysFromPassword,
   recoverBaseKeys,
   ZIPCRYPTO_HEADER,
 } from './_zipcrypto-attack';
 import { getRecoverKeys } from './_zipcrypto-wasm';
+import { COMMON_PASSWORDS } from './_passwords';
 import { METHOD_NAMES, parseZip, type ZipEntry, type ZipInfo } from './_zip';
 
 const T = toolT('zipcrypto-crack');
@@ -199,6 +201,52 @@ function passwordHint(text: string): string | null {
   return m ? m[0].trim() : null;
 }
 
+/** Previews, password hints and the downloadable files (plus a re-emitted password-free ZIP). */
+function emitDecryptedFiles(
+  out: Output[],
+  ok: Decrypted[],
+  decrypted: Decrypted[],
+  name: string | undefined,
+  reEmit: boolean,
+): void {
+  const previews: string[] = [];
+  for (const d of ok) {
+    if (isTextual(d.data)) {
+      const text = utf8Decode(d.data.subarray(0, 4000));
+      const hint = passwordHint(text);
+      if (hint)
+        out.push({ type: 'note', level: 'info', text: T('note.password', { name: d.name, hint }) });
+      previews.push(ok.length > 1 ? `=== ${d.name} ===\n${text}` : text);
+    }
+  }
+  if (previews.length > 0)
+    out.push({ type: 'text', label: T('label.preview'), value: previews.join('\n\n') });
+
+  const files = ok.map((d) => ({
+    name: d.name,
+    data: d.data.byteLength === d.data.buffer.byteLength ? d.data : d.data.slice(),
+    note: d.crcOk ? T('file.crcOk') : T('file.crcBad'),
+  }));
+  if (reEmit && ok.length > 0) {
+    const map: Record<string, Uint8Array> = {};
+    for (const d of ok) map[d.name] = d.data;
+    const base2 = (name ? name.split(/[\\/]/).pop()! : 'archive').replace(/\.zip$/i, '');
+    try {
+      files.unshift({ name: `${base2}-decrypted.zip`, data: zipSync(map), note: T('file.rezip') });
+    } catch {
+      /* a name fflate rejects: skip the re-emitted zip, keep the individual files */
+    }
+  }
+  if (files.length > 0) out.push({ type: 'files', label: T('label.files'), files });
+
+  for (const d of decrypted.filter((d) => d.problem))
+    out.push({
+      type: 'note',
+      level: 'warn',
+      text: T('note.entryFailed', { name: d.name, problem: d.problem! }),
+    });
+}
+
 function entryStatus(e: ZipEntry): string {
   if (e.aes) return T('status.aes');
   if (!e.encrypted) return T('status.plain');
@@ -208,25 +256,115 @@ function entryStatus(e: ZipEntry): string {
   return T('status.exploitable');
 }
 
+/** At most this many password candidates are tried in the browser (a bounded, cancellable loop). */
+const MAX_PW_CANDIDATES = 500_000;
+
+/**
+ * The password candidates: the user's wordlist first (one per line), then the built-in common list.
+ * De-duplicated, order preserved, capped. Empty lines are dropped.
+ */
+function pwCandidates(wordlist: Uint8Array | null): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const add = (w: string) => {
+    if (w && !seen.has(w)) {
+      seen.add(w);
+      out.push(w);
+    }
+  };
+  if (wordlist) for (const line of utf8Decode(wordlist).split(/\r?\n/)) add(line);
+  for (const w of COMMON_PASSWORDS) add(w);
+  return out.slice(0, MAX_PW_CANDIDATES);
+}
+
+/**
+ * Try each candidate password against one exploitable entry. The 12-byte header's check byte rules
+ * out ~255 of 256 wrong passwords instantly; a survivor is confirmed by fully decrypting, inflating
+ * and matching the entry's CRC-32 — so a reported password is never a false positive (like fcrackzip
+ * -u, which re-tests with unzip). Returns the password and how many candidates were tried.
+ */
+function crackPassword(
+  target: Exploitable,
+  bytes: Uint8Array,
+  cands: string[],
+): { password: string | null; tried: number } {
+  const enc = new TextEncoder();
+  let tried = 0;
+  for (const pw of cands) {
+    tried++;
+    const base = keysFromPassword(enc.encode(pw));
+    if (!headerLooksRight(base, target.cipher, target.entry)) continue;
+    if (decryptEntry(base, bytes, target.entry).crcOk) return { password: pw, tried };
+  }
+  return { password: null, tried };
+}
+
+const lowerHex = (b: Uint8Array): string => {
+  let s = '';
+  for (const v of b) s += v.toString(16).padStart(2, '0');
+  return s;
+};
+
+/**
+ * The john/hashcat `$pkzip2$` hash of one ZipCrypto entry (full-data form, DT=2), for a GPU run:
+ * `zip2john`-compatible, mode 17200 (DEFLATE) / 17210 (STORED). Field order confirmed against a real
+ * zip2john sample. CS is the two check bytes (CRC high bytes, or the DOS time when a data descriptor
+ * hides the sizes); TC is the DOS time. The data blob is the 12-byte IV followed by the encrypted
+ * stream — exactly the stored entry bytes.
+ */
+function pkzip2Hash(e: ZipEntry, cipher: Uint8Array): string {
+  const hx = (n: number) => (n >>> 0).toString(16);
+  const cs = e.hasDescriptor
+    ? `${((e.dosTime >> 8) & 0xff).toString(16).padStart(2, '0')}${(e.dosTime & 0xff)
+        .toString(16)
+        .padStart(2, '0')}`
+    : `${((e.crc >>> 24) & 0xff).toString(16).padStart(2, '0')}${((e.crc >>> 16) & 0xff)
+        .toString(16)
+        .padStart(2, '0')}`;
+  const tc = `${((e.dosTime >> 8) & 0xff).toString(16).padStart(2, '0')}${(e.dosTime & 0xff)
+    .toString(16)
+    .padStart(2, '0')}`;
+  const offex = e.lhOffset >= 0 && e.dataStart > e.lhOffset ? e.dataStart - e.lhOffset : 0;
+  const len = cipher.length; // compressed length including the 12-byte IV
+  // $pkzip2$ C * B * DT * MT * CL * UL * CR * OF * OX * CT * DL * CS * TC * DA * $/pkzip2$
+  return (
+    `$pkzip2$1*1*2*0*${hx(len)}*${hx(e.usize)}*${hx(e.crc)}*0*${hx(offex)}*` +
+    `${hx(e.method)}*${hx(len)}*${cs}*${tc}*${lowerHex(cipher)}*$/pkzip2$`
+  );
+}
+
 export default defineTool({
   id: 'zipcrypto-crack',
-  name: 'ZipCrypto cracker (known plaintext)',
+  name: 'ZipCrypto cracker (password or known plaintext)',
   category: 'forensics',
   description:
-    'Recover a ZipCrypto archive’s keys from known plaintext (Biham-Kocher) and decrypt every entry, without the password. For your own files; WinZip AES is detected and refused.',
+    'Open a ZipCrypto archive two ways: a password attack (try a wordlist in the browser, each guess confirmed by CRC — no false positives) when you know nothing, or the Biham-Kocher known-plaintext attack when you know part of the content. Exports the zip2john / hashcat $pkzip2$ hash for a GPU run. For your own files; WinZip AES is detected and refused.',
   tags: [
     'bkcrack',
     'zipcrypto',
     'known plaintext',
     'pkzip',
+    'pkzip2',
+    'zip2john',
+    'fcrackzip',
+    'wordlist',
+    'dictionary attack',
+    'password attack',
     'biham',
     'kocher',
     'zip password',
     'plaintext attack',
+    'hashcat 17200',
   ],
   input: 'bytes',
   placeholder: 'Drop the encrypted ZIP (traditional ZipCrypto)',
   options: {
+    crack: bool('Try a wordlist on the password', true, {
+      hint: 'When you have no known plaintext: try the built-in common passwords (and your wordlist, if any) in the browser. Each guess is confirmed by decrypting an entry and matching its CRC-32, so a hit is never a false positive.',
+    }),
+    wordlist: file('Wordlist (optional)', 'bytes', {
+      hint: 'A password-per-line list (e.g. a slice of rockyou.txt). Tried before the built-in list. The whole run is capped and stays in your browser.',
+    }),
     known: file('Known plaintext file', 'bytes', {
       hint: 'A file you believe is inside (for STORED entries). Its CRC-32 is checked against the archive first — a match confirms the plaintext before any cracking.',
     }),
@@ -254,8 +392,13 @@ export default defineTool({
       input: { sample: 'zipcrack-stored.zip' },
       expect: 'CRC first',
     },
+    {
+      label: 'Weak password: the wordlist attack finds it (no known plaintext)',
+      input: { sample: 'zipcrack-password.zip' },
+      expect: 'FTF{zipcrypto_password_attack}',
+    },
   ],
-  async run({ bytes, name }, { known, plaintextArchive, offset, reEmit }) {
+  async run({ bytes, name }, { crack, wordlist, known, plaintextArchive, offset, reEmit }) {
     if (bytes.length === 0) throw new ToolError(T('error.empty'));
     const info = parseZip(bytes);
     if (!info) throw new ToolError(T('error.notZip'));
@@ -299,9 +442,59 @@ export default defineTool({
       return out;
     }
 
-    // Need known plaintext. With none, explain the three ways to supply it and stop (no error).
+    // With no known plaintext: a password (wordlist) attack is the way in. Run it, then explain both
+    // attacks. The zip2john / hashcat hash is always offered, for a GPU run on a bigger wordlist.
     if (!known && !plaintextArchive) {
+      const exportHash = pkzip2Hash(targets[0]!.entry, targets[0]!.cipher);
+
+      if (crack) {
+        const cands = pwCandidates(wordlist ? wordlist.bytes : null);
+        const { password, tried } = crackPassword(targets[0]!, bytes, cands);
+        if (password !== null) {
+          const base = keysFromPassword(new TextEncoder().encode(password));
+          const decrypted: Decrypted[] = [];
+          for (const e of info.entries) {
+            if (!e.encrypted || e.aes || e.dataStart < 0) continue;
+            decrypted.push(decryptEntry(base, bytes, e));
+          }
+          const ok = decrypted.filter((d) => !d.problem);
+          const good = ok.filter((d) => d.crcOk).length;
+          out.push({
+            type: 'note',
+            level: 'success',
+            text: T('pw.found', { password, tried }),
+          });
+          out.push({
+            type: 'kv',
+            label: T('label.keys'),
+            entries: [
+              [T('pw.password'), password],
+              [T('kv.method'), T('pw.method')],
+              [T('kv.key0'), hex8(base.k0)],
+              [T('kv.key1'), hex8(base.k1)],
+              [T('kv.key2'), hex8(base.k2)],
+              [T('pw.decrypted'), T('pw.decryptedValue', { good, total: decrypted.length })],
+            ],
+          });
+          emitDecryptedFiles(out, ok, decrypted, name, reEmit);
+          return out;
+        }
+        out.push({ type: 'note', level: 'warn', text: T('pw.none', { tried }) });
+      }
+
+      // The GPU path, and how to supply known plaintext instead.
       out.push({ type: 'note', level: 'info', text: T('help.intro', { count: targets.length }) });
+      out.push({
+        type: 'text',
+        label: T('pw.hashLabel'),
+        value: exportHash,
+      });
+      out.push({ type: 'note', level: 'info', text: T('pw.hashHelp') });
+      out.push({
+        type: 'text',
+        label: T('pw.commandsLabel'),
+        value: T('pw.commands', { name: name ?? 'archive.zip' }),
+      });
       out.push({ type: 'note', level: 'info', text: T('help.crc') });
       out.push({ type: 'note', level: 'info', text: T('help.stored') });
       out.push({ type: 'note', level: 'info', text: T('help.deflate') });

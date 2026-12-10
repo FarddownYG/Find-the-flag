@@ -84,6 +84,56 @@ export function sobel(img: RgbaImage): RgbaImage {
   return { width: w, height: h, data };
 }
 
+/**
+ * Local high-pass of the luma: each pixel minus the mean of a (2r+1)² box around it, then robustly
+ * amplified about mid-grey. Reveals text or marks painted a few levels off their *local* background
+ * on ANY background, including textured or multi-colour ones where a global stretch washes out and
+ * the near-colour remap (which needs a near-flat palette) cannot fire. The amplification is scaled
+ * by the robust spread (MAD) of the residual, so a signal of ±2 levels is lifted to full contrast
+ * whatever its absolute amplitude.
+ */
+export function localHighPass(img: RgbaImage, radius = 4): RgbaImage {
+  const { width: w, height: h, data: src } = img;
+  const n = w * h;
+  const luma = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    luma[i] = 0.299 * src[i * 4]! + 0.587 * src[i * 4 + 1]! + 0.114 * src[i * 4 + 2]!;
+  }
+  // Separable box blur via row then column prefix sums (O(pixels), edges clamp to the border).
+  const clamp = (v: number, hi: number) => (v < 0 ? 0 : v > hi ? hi : v);
+  const tmp = new Float64Array(n);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      let sum = 0;
+      for (let k = -radius; k <= radius; k++) sum += luma[row + clamp(x + k, w - 1)]!;
+      tmp[row + x] = sum / (2 * radius + 1);
+    }
+  }
+  const mean = new Float64Array(n);
+  for (let x = 0; x < w; x++) {
+    for (let y = 0; y < h; y++) {
+      let sum = 0;
+      for (let k = -radius; k <= radius; k++) sum += tmp[clamp(y + k, h - 1) * w + x]!;
+      mean[y * w + x] = sum / (2 * radius + 1);
+    }
+  }
+  const residual = new Float64Array(n);
+  for (let i = 0; i < n; i++) residual[i] = luma[i]! - mean[i]!;
+  // Robust scale: median absolute deviation of the residual (×1.4826), floored so flat images stay flat.
+  const abs = Array.from(residual, (v) => Math.abs(v)).sort((a, b) => a - b);
+  const mad = abs[abs.length >> 1]! || 0;
+  const scale = Math.max(0.75, 1.4826 * mad);
+  const data = new Uint8ClampedArray(n * 4);
+  for (let i = 0; i < n; i++) {
+    // ±3 robust spreads fill the output range; mid-grey is "equals local background".
+    const v = Math.round(128 + (residual[i]! / (3 * scale)) * 127);
+    data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = v;
+    data[i * 4 + 3] = 255;
+  }
+  return { width: w, height: h, data };
+}
+
 /** Per-channel lookup through the shared LUT builder (same maths as the channel tool). */
 function viaLut(img: RgbaImage, stretch: 'none' | 'auto', gamma: number): RgbaImage {
   const n = img.width * img.height;

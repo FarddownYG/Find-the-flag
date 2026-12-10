@@ -253,6 +253,41 @@ const KNOWN_ARTICLE = (() => {
   writeFileSync(`${outDir}zipcrack-deflate-plain.zip`, buildZip(plain));
 }
 
+// ---------- 2b. DEFLATE, ZipCrypto, WEAK password (dictionary/wordlist attack) ----------
+{
+  // Encrypted with a password that is in the built-in common list, so the in-browser wordlist
+  // attack finds it with no known plaintext. Homemade text and flag; nothing from a real challenge.
+  const base = keysFromPassword('infected');
+  const readme = enc(
+    'Find The Flag sample: this archive is ZipCrypto with a weak, common password.\n' +
+      'No known plaintext is needed — the password attack confirms each guess by CRC.\n',
+  );
+  const flag = enc('FTF{zipcrypto_password_attack}\n');
+  const entries = [
+    {
+      name: 'readme.txt',
+      data: deflateRawSync(readme, { level: 6 }),
+      method: 8,
+      encrypted: true,
+      base,
+      rnd: rng(0x6161),
+      crc: crc32(readme),
+      usize: readme.length,
+    },
+    {
+      name: 'flag.txt',
+      data: deflateRawSync(flag, { level: 6 }),
+      method: 8,
+      encrypted: true,
+      base,
+      rnd: rng(0x6262),
+      crc: crc32(flag),
+      usize: flag.length,
+    },
+  ];
+  writeFileSync(`${outDir}zipcrack-password.zip`, buildZip(entries));
+}
+
 // ---------- 3. WinZip-AES (must be refused) ----------
 {
   // method 99 + extra field 0x9901 (vendor "AE", strength 3 = AES-256, actual method 8).
@@ -283,5 +318,5 @@ const KNOWN_ARTICLE = (() => {
 }
 
 console.log(
-  'wrote zipcrack-stored.zip, zipcrack-deflate.zip, zipcrack-deflate-plain.zip, zipcrack-aes.zip',
+  'wrote zipcrack-stored.zip, zipcrack-deflate.zip, zipcrack-deflate-plain.zip, zipcrack-password.zip, zipcrack-aes.zip',
 );

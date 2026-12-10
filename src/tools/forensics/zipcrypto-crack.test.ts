@@ -9,12 +9,21 @@ const fileInput = (n: string) => ({ bytes: sample(n), name: n });
 const bytesInput = (n: string) => ({ bytes: sample(n), name: n });
 
 interface Opts {
+  crack: boolean;
+  wordlist: { bytes: Uint8Array; name: string } | null;
   known: { bytes: Uint8Array; name: string } | null;
   plaintextArchive: { bytes: Uint8Array; name: string } | null;
   offset: number;
   reEmit: boolean;
 }
-const DEFAULTS: Opts = { known: null, plaintextArchive: null, offset: 0, reEmit: true };
+const DEFAULTS: Opts = {
+  crack: true,
+  wordlist: null,
+  known: null,
+  plaintextArchive: null,
+  offset: 0,
+  reEmit: true,
+};
 
 async function run(zip: string, opts: Partial<typeof DEFAULTS> = {}): Promise<string> {
   const out = await tool.run(bytesInput(zip) as never, { ...DEFAULTS, ...opts } as never);
@@ -68,9 +77,32 @@ describe('zipcrypto-crack', () => {
   });
 
   it('with no known plaintext, lists the entries and explains how to supply it', async () => {
-    const text = await run('zipcrack-stored.zip');
+    const text = await run('zipcrack-stored.zip', { crack: false });
     expect(text).toContain('ZipCrypto');
     expect(text.toLowerCase()).toContain('crc');
     expect(text).not.toContain('key0');
   });
+
+  it('cracks a weak password with the built-in wordlist, no known plaintext (CRC-confirmed)', async () => {
+    const text = await run('zipcrack-password.zip');
+    expect(text).toContain('FTF{zipcrypto_password_attack}');
+    expect(text).toContain('infected');
+  }, 60000);
+
+  it('finds a weak password supplied in a custom wordlist', async () => {
+    const wordlist = new TextEncoder().encode('nope1\nnope2\ninfected\nnope3\n');
+    const text = await run('zipcrack-password.zip', {
+      wordlist: { bytes: wordlist, name: 'wl.txt' },
+    });
+    expect(text).toContain('FTF{zipcrypto_password_attack}');
+  }, 60000);
+
+  it('no false positive: an unknown password yields no match and exports the $pkzip2$ hash', async () => {
+    const text = await run('zipcrack-deflate.zip');
+    expect(text).not.toContain('key0');
+    expect(text).not.toContain('FTF{');
+    expect(text).toContain('$pkzip2$');
+    expect(text).toContain('$/pkzip2$');
+    expect(text.toLowerCase()).toContain('zip2john');
+  }, 60000);
 });

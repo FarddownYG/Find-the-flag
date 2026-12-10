@@ -15,6 +15,7 @@ import { toolT } from '../../i18n/tool-text';
 import {
   channelDiff,
   gammaImage,
+  localHighPass,
   rgbReduce,
   sobel,
   stretchImage,
@@ -250,6 +251,7 @@ export function buildVisuals(work: RgbaImage): Visuals {
       channelDiff(s, 0, 1, 'xor'),
     ),
     make('sobel', T('label.sobel'), 'small', note, sobel),
+    make('highpass-local', T('label.highpass'), 'mid', T('note.highpass'), localHighPass),
   );
   for (const mode of ['min', 'max', 'median'] as const) {
     transforms.push(

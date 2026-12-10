@@ -3,6 +3,7 @@ import type { RgbaImage } from '../../core/types';
 import {
   channelDiff,
   gammaImage,
+  localHighPass,
   rgbReduce,
   sobel,
   stretchImage,
@@ -77,5 +78,19 @@ describe('image ops', () => {
     const s = stretchImage(narrow);
     expect(Math.min(...grey(s))).toBe(0);
     expect(Math.max(...grey(s))).toBe(255);
+  });
+  it('local high-pass stays flat on a flat image and reveals a pixel painted a few levels off', () => {
+    const w = 11;
+    const h = 11;
+    // Flat background 100; one faint pixel at the centre at background + 2 (invisible by eye).
+    const px = Array.from({ length: w * h }, () => [100, 100, 100]);
+    const centre = (5 * w + 5) as number;
+    px[centre] = [102, 102, 102];
+    const out = grey(localHighPass(img(w, h, px)));
+    // Corners (flat, far from the faint pixel) sit at mid-grey.
+    expect(out[0]).toBe(128);
+    expect(out[w - 1]).toBe(128);
+    // The faint pixel is lifted well clear of mid-grey, bright against the grey.
+    expect(out[centre]!).toBeGreaterThan(200);
   });
 });
