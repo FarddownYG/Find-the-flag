@@ -153,6 +153,14 @@ export class Runner {
     return this.decoding.promise;
   }
 
+  /**
+   * Start the worker ahead of the first run: its code and the language dictionary download and
+   * compile while the person is still reading or typing, not after they press Run.
+   */
+  warm(): void {
+    if (!this.pending) this.worker ??= this.spawn();
+  }
+
   /** Stop the run in progress (its promise rejects with CancelledError) and drop the worker. */
   cancel(): void {
     this.pageWork?.abort();

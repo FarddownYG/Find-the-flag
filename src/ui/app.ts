@@ -9,9 +9,7 @@ import { formatSize, isValidUtf8, printableRatio, utf8Decode, utf8Encode } from 
 import { clear, copyText, debounce, h } from './dom';
 import { renderAnalysis } from './analysis-view';
 import type { AnalysisSource } from './analysis-lessons';
-import { renderRecipe } from './recipe-view';
 import { renderCracking } from './cracking-view';
-import { renderResources } from './resources';
 import { search } from './search';
 import { flagSettings } from './settings';
 import { renderTool, setPending } from './tool-view';
@@ -164,7 +162,42 @@ export function mountApp(root: HTMLElement): void {
   }
 
   let teardown: (() => void) | null = null;
+  let routeSeq = 0;
+  /**
+   * Heavy pages (the recipe workshop pulls every operation) are their own chunks, fetched on the
+   * first visit. A newer route wins over a late chunk. A chunk that fails to load is most often a
+   * tab left open across a deploy (old hashed files gone): reload once to get the new build.
+   */
+  function lazyPage(load: () => Promise<(into: HTMLElement) => (() => void) | void>) {
+    const seq = routeSeq;
+    load().then(
+      (render) => {
+        reloadFlag(false);
+        if (seq !== routeSeq) return;
+        teardown = render(main) ?? null;
+      },
+      (err: unknown) => {
+        console.error(err);
+        if (reloadFlag(true)) location.reload();
+      },
+    );
+  }
+  /** Set (true) or clear the one-reload guard; true when this call set it. */
+  function reloadFlag(set: boolean): boolean {
+    try {
+      if (!set) {
+        sessionStorage.removeItem('ftf.chunk-reload');
+        return false;
+      }
+      if (sessionStorage.getItem('ftf.chunk-reload')) return false;
+      sessionStorage.setItem('ftf.chunk-reload', '1');
+      return true;
+    } catch {
+      return false; // Storage blocked: never reload in a loop.
+    }
+  }
   function route() {
+    routeSeq++;
     teardown?.();
     teardown = null;
     clear(main);
@@ -188,13 +221,20 @@ export function mountApp(root: HTMLElement): void {
       teardown = renderTool(tool, main, (id) => (location.hash = `#/tool/${id}`));
     } else if (recipe) {
       document.title = `${t('ui.recipe.title')} · Find The Flag`;
-      teardown = renderRecipe(main, recipe[1] ?? '');
+      const id = recipe[1] ?? '';
+      lazyPage(async () => {
+        const { renderRecipe } = await import('./recipe-view');
+        return (into) => renderRecipe(into, id);
+      });
     } else if (onCracking) {
       document.title = `${t('ui.cracking.title')} · Find The Flag`;
       renderCracking(main);
     } else if (onResources) {
       document.title = `${t('ui.resources.title')} · Find The Flag`;
-      renderResources(main);
+      lazyPage(async () => {
+        const { renderResources } = await import('./resources');
+        return (into) => renderResources(into);
+      });
     } else {
       document.title = t('ui.title');
       teardown = renderHome(main);

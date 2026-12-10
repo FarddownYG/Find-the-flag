@@ -9,7 +9,7 @@
  * new one is decoded), when the page releases it, or with the worker when a run is cancelled.
  */
 import { setPageCaller, type PageServiceName } from './page-bridge';
-import { getTool } from './registry';
+import { loadTool } from './worker-registry';
 import { ToolError } from './errors';
 import { decodeAudioFile, isAudioFile, lazyFile } from './prepare';
 import { getLocale, isLocale, setLocale, t } from '../i18n';
@@ -107,7 +107,7 @@ export function createWorkerHandler(
     const reply = (r: RunOutcome) => post({ ...r, id, held: held?.id ?? null });
     try {
       if (isLocale(locale) && locale !== getLocale()) await setLocale(locale);
-      const tool = getTool(toolId);
+      const tool = await loadTool(toolId);
       if (!tool) throw new ToolError(t('core.unknownTool', { id: toolId }));
       let value: unknown;
       if ('reuse' in req) {

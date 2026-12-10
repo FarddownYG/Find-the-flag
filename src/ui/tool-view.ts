@@ -72,6 +72,11 @@ const syncUnloadGuard = (): void =>
     [...memory.values()].some((s) => s.file !== null),
   );
 const runner = new Runner();
+/** After the page has painted (and, where supported, once the main thread is quiet). */
+const whenIdle = (fn: () => void): void => {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(fn, { timeout: 2000 });
+  else setTimeout(fn, 200);
+};
 
 /** Set by triage / "Send to…" right before navigating to a tool. */
 let pending: {
@@ -122,6 +127,7 @@ export function renderTool(
     demo: null,
   };
   memory.set(tool.id, state);
+  whenIdle(() => runner.warm());
   /**
    * Inputs handed to the runner as a Blob handle (see ToolState.file). Declared before the
    * pending input below, which applyRaw reads it for.
