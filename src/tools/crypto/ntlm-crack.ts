@@ -6,19 +6,21 @@
  * identified and exported (the empty-LM sentinel is flagged).
  */
 import { createMD4 } from 'hash-wasm';
-import { bool, defineTool, file } from '../../core/define';
+import { bool, defineTool, wordlist as wordlistOpt } from '../../core/define';
 import { ToolError } from '../../core/errors';
-import type { FileInput, Output } from '../../core/types';
+import type { Output } from '../../core/types';
 import { buildWriteup, codeBlock, mdTable } from '../../core/writeup';
 import { toolT } from '../../i18n/tool-text';
-import { toHex, utf8Decode, utf8Encode } from '../../lib/bytes';
+import { toHex, utf8Encode } from '../../lib/bytes';
 import { COMMON_PASSWORDS } from '../forensics/_passwords';
+import { crackWordlist } from '../../core/wordlist';
+import { pageCaller, reportProgress } from '../../core/page-bridge';
+import type { WordlistProgress } from '../../core/wordlist';
 
 const T = toolT('ntlm-crack');
 
 /** The "no LM hash stored" sentinel. */
 const EMPTY_LM = 'aad3b435b51404eeaad3b435b51404ee';
-const MAX_CANDIDATES = 50000;
 
 interface Entry {
   user: string;
@@ -64,21 +66,21 @@ const utf16le = (s: string): Uint8Array => {
   return out;
 };
 
-function candidates(wordlist: Uint8Array | null, users: string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  const add = (w: string) => {
-    const t = w.trim();
-    if (t && !seen.has(t)) {
-      seen.add(t);
-      out.push(t);
-    }
-  };
-  if (wordlist) for (const line of utf8Decode(wordlist).split(/\r?\n/)) add(line);
-  for (const u of users) if (u) add(u);
-  for (const w of COMMON_PASSWORDS) add(w);
-  return out.slice(0, MAX_CANDIDATES);
+/** Built-in candidates tried before the streamed wordlist: the account names, then common passwords. */
+function* builtinWords(users: string[]): Generator<string> {
+  for (const u of users) if (u) yield u;
+  for (const w of COMMON_PASSWORDS) yield w;
 }
+
+const onProgress = pageCaller()
+  ? (p: WordlistProgress) =>
+      reportProgress({
+        bytesRead: p.bytesRead,
+        bytesTotal: p.bytesTotal,
+        tested: p.tested,
+        elapsed: p.elapsed,
+      })
+  : undefined;
 
 export default defineTool({
   id: 'ntlm-crack',
@@ -107,8 +109,8 @@ export default defineTool({
     crack: bool('Try a short wordlist on NT hashes', true, {
       hint: 'Recomputes MD4(UTF-16LE(guess)) for each candidate — only weak NT passwords are found here. LM is export-only.',
     }),
-    wordlist: file('Wordlist (optional)', 'bytes', {
-      hint: 'One password per line; tried before the built-in list.',
+    wordlist: wordlistOpt('Wordlist (optional)', {
+      hint: 'Streamed from disk, any size (rockyou.txt, .gz ok); the built-in list is tried first.',
     }),
   },
   examples: [
@@ -150,33 +152,34 @@ export default defineTool({
     });
 
     if (crack) {
-      const list: FileInput | null = wordlist;
-      const cands = candidates(
-        list ? list.bytes : null,
-        entries.map((e) => e.user),
-      );
       const h = await createMD4();
       const md4 = (b: Uint8Array) => {
         h.init();
         h.update(b);
         return h.digest('binary');
       };
-      const start = Date.now();
-      for (const e of entries) {
-        let found: string | null = null;
-        for (const pw of cands) {
-          if (toHex(md4(utf16le(pw))) === e.nt) {
-            found = pw;
-            break;
-          }
+      const targets = entries.map((e) => ({ ...e, pw: null as string | null }));
+      const test = (pw: string): boolean => {
+        const nt = toHex(md4(utf16le(pw)));
+        let all = true;
+        for (const tgt of targets) {
+          if (tgt.pw === null && tgt.nt === nt) tgt.pw = pw;
+          if (tgt.pw === null) all = false;
         }
-        if (found !== null) {
+        return all;
+      };
+      const res = await crackWordlist(wordlist, test, {
+        builtins: builtinWords(entries.map((e) => e.user)),
+        onProgress,
+      });
+      for (const tgt of targets) {
+        if (tgt.pw !== null) {
           out.push({
             type: 'kv',
-            label: T('cracked', { user: e.user || e.nt.slice(0, 8) }),
+            label: T('cracked', { user: tgt.user || tgt.nt.slice(0, 8) }),
             entries: [
-              [T('col.user'), e.user || '—'],
-              [T('crack.pw'), found],
+              [T('col.user'), tgt.user || '—'],
+              [T('crack.pw'), tgt.pw],
             ],
           });
         }
@@ -184,7 +187,7 @@ export default defineTool({
       out.push({
         type: 'text',
         label: T('speed'),
-        value: T('speed.val', { n: cands.length, ms: Date.now() - start }),
+        value: T('speed.val', { n: res.tested, ms: res.elapsed }),
       });
     }
 

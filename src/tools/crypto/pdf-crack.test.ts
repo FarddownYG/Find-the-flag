@@ -4,10 +4,14 @@ import { buildEncryptedPassword, buildEncryptedRc4 } from '../forensics/_pdf-fix
 import { utf8Encode } from '../../lib/bytes';
 import tool from './pdf-crack';
 
+const wlFile = (bytes: Uint8Array) => {
+  const blob = new Blob([bytes as BlobPart]);
+  return { blob, name: 'wl.txt', size: blob.size, gz: false };
+};
 const NO = { crack: false, wordlist: null };
 const run = async (
   bytes: Uint8Array,
-  opts: { crack: boolean; wordlist: { bytes: Uint8Array; name: string } | null } = NO,
+  opts: { crack: boolean; wordlist: ReturnType<typeof wlFile> | null } = NO,
 ) => resultToText(await tool.run({ bytes, name: 'test.pdf' }, opts));
 
 describe('pdf-crack tool', () => {
@@ -29,7 +33,7 @@ describe('pdf-crack tool', () => {
     const wl = utf8Encode('letmein\ndemo123\nhunter2\n');
     const r = await run(buildEncryptedPassword(), {
       crack: true,
-      wordlist: { bytes: wl, name: 'wl.txt' },
+      wordlist: wlFile(wl),
     });
     expect(r).toContain('demo123');
   });

@@ -5,13 +5,15 @@
  * short wordlist right here, verified by recomputing the hash (no false positives). bcrypt and
  * yescrypt are export-only (too slow and not implemented in the tab).
  */
-import { bool, defineTool, file } from '../../core/define';
+import { bool, defineTool, wordlist as wordlistOpt } from '../../core/define';
 import { ToolError } from '../../core/errors';
-import type { FileInput, Output } from '../../core/types';
+import type { Output } from '../../core/types';
 import { buildWriteup, codeBlock, mdTable } from '../../core/writeup';
 import { toolT } from '../../i18n/tool-text';
-import { utf8Decode, utf8Encode } from '../../lib/bytes';
+import { utf8Encode } from '../../lib/bytes';
 import { COMMON_PASSWORDS } from '../forensics/_passwords';
+import { crackWordlist, type WordlistProgress } from '../../core/wordlist';
+import { pageCaller, reportProgress } from '../../core/page-bridge';
 import { initCrypt3, matchesCrypt } from './_crypt3';
 
 const T = toolT('shadow-crack');
@@ -43,8 +45,6 @@ interface Entry {
   scheme: Scheme | null;
 }
 
-const MAX_CANDIDATES = 20000;
-
 /** Pull the crypt hash and (optional) user name out of each shadow / colon line or bare hash. */
 function parse(text: string): Entry[] {
   const out: Entry[] = [];
@@ -65,21 +65,21 @@ function parse(text: string): Entry[] {
   return out;
 }
 
-function candidates(wordlist: Uint8Array | null, users: string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  const add = (w: string) => {
-    const t = w.trim();
-    if (t && !seen.has(t)) {
-      seen.add(t);
-      out.push(t);
-    }
-  };
-  if (wordlist) for (const line of utf8Decode(wordlist).split(/\r?\n/)) add(line);
-  for (const u of users) if (u) add(u);
-  for (const w of COMMON_PASSWORDS) add(w);
-  return out.slice(0, MAX_CANDIDATES);
+/** Built-in candidates tried before the streamed wordlist: the account names, then common passwords. */
+function* builtinWords(users: string[]): Generator<string> {
+  for (const u of users) if (u) yield u;
+  for (const w of COMMON_PASSWORDS) yield w;
 }
+
+const onProgress = pageCaller()
+  ? (p: WordlistProgress) =>
+      reportProgress({
+        bytesRead: p.bytesRead,
+        bytesTotal: p.bytesTotal,
+        tested: p.tested,
+        elapsed: p.elapsed,
+      })
+  : undefined;
 
 const command = (s: Scheme): string =>
   s.hc
@@ -112,8 +112,8 @@ export default defineTool({
     crack: bool('Try a short wordlist (weak passwords)', true, {
       hint: 'Tries a built-in common-password list against md5crypt/sha256crypt/sha512crypt only, verified by recomputing the hash.',
     }),
-    wordlist: file('Wordlist (optional)', 'bytes', {
-      hint: 'One password per line; tried before the built-in list.',
+    wordlist: wordlistOpt('Wordlist (optional)', {
+      hint: 'Streamed from disk, any size (rockyou.txt, .gz ok); the built-in list is tried first.',
     }),
   },
   examples: [
@@ -158,28 +158,33 @@ export default defineTool({
     }
 
     if (crack) {
-      const list: FileInput | null = wordlist;
-      const users = entries.map((e) => e.user);
-      const cands = candidates(list ? list.bytes : null, users);
-      const crackable = entries.filter((e) => e.scheme?.crackable);
+      const crackable = entries
+        .filter((e) => e.scheme?.crackable)
+        .map((e) => ({ ...e, pw: null as string | null }));
       if (crackable.length) {
         const c = await initCrypt3();
-        const start = Date.now();
-        for (const e of crackable) {
-          let found: string | null = null;
-          for (const pw of cands) {
-            if (matchesCrypt(c, pw, e.hash)) {
-              found = pw;
-              break;
-            }
+        // One pass over the wordlist cracks every entry at once (each has its own salt, so each
+        // candidate is checked against each still-unsolved hash).
+        const test = (pw: string): boolean => {
+          let all = true;
+          for (const e of crackable) {
+            if (e.pw === null && matchesCrypt(c, pw, e.hash)) e.pw = pw;
+            if (e.pw === null) all = false;
           }
-          if (found !== null) {
+          return all;
+        };
+        const res = await crackWordlist(wordlist, test, {
+          builtins: builtinWords(entries.map((e) => e.user)),
+          onProgress,
+        });
+        for (const e of crackable) {
+          if (e.pw !== null) {
             out.push({
               type: 'kv',
               label: T('cracked', { user: e.user || e.scheme!.name }),
               entries: [
                 [T('col.user'), e.user || '—'],
-                [T('crack.pw'), found],
+                [T('crack.pw'), e.pw],
                 [T('crack.scheme'), e.scheme!.name],
               ],
             });
@@ -187,14 +192,14 @@ export default defineTool({
             out.push({
               type: 'text',
               label: T('miss', { user: e.user || e.scheme!.name }),
-              value: T('miss.body', { n: cands.length }),
+              value: T('miss.body', { n: res.tested }),
             });
           }
         }
         out.push({
           type: 'text',
           label: T('speed'),
-          value: T('speed.val', { n: cands.length, ms: Date.now() - start }),
+          value: T('speed.val', { n: res.tested, ms: res.elapsed }),
         });
       }
     }

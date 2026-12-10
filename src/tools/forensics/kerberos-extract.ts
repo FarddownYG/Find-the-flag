@@ -8,9 +8,9 @@
  * weak AS-REQ password right here, verified by decrypting the timestamp. Everything else is
  * exported as the exact hashcat/John command and a hash file for a GPU.
  */
-import { bool, defineTool, file } from '../../core/define';
+import { bool, defineTool, wordlist as wordlistOpt } from '../../core/define';
 import { ToolError } from '../../core/errors';
-import type { FileInput, Output } from '../../core/types';
+import type { Output } from '../../core/types';
 import { buildWriteup, codeBlock, mdTable } from '../../core/writeup';
 import { toolT } from '../../i18n/tool-text';
 import { utf8Encode } from '../../lib/bytes';
@@ -115,8 +115,8 @@ export default defineTool({
     crack: bool('Try a short wordlist on AS-REQ pre-auth', true, {
       hint: 'Verifies each guess by decrypting the pre-auth timestamp — only a weak password is found here. Use the exported command for a real GPU run.',
     }),
-    wordlist: file('Wordlist (optional)', 'bytes', {
-      hint: 'One password per line. Tried before the built-in common passwords.',
+    wordlist: wordlistOpt('Wordlist (optional)', {
+      hint: 'Streamed from disk, any size (rockyou.txt, .gz ok); the built-in list is tried first.',
     }),
   },
   examples: [
@@ -167,10 +167,9 @@ export default defineTool({
 
     // In-browser crack of weak AS-REQ pre-auth passwords (krb5pa only; verified by decryption).
     if (crack) {
-      const list: FileInput | null = wordlist;
       const paFindings = findings.filter((f) => f.kind === 'krb5pa');
       for (const f of paFindings) {
-        const r = await crackKrb5pa(f, list ? list.bytes : null);
+        const r = await crackKrb5pa(f, wordlist);
         if (r.password !== null) {
           const entries: [string, string][] = [
             [T('crack.pw'), r.password],

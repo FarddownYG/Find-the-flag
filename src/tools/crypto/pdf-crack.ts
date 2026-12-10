@@ -6,20 +6,20 @@
  * on the user password in the browser, confirmed by rederiving the file key — the full Standard
  * security handler already in the PDF engine, so a found password is proven, never guessed.
  */
-import { bool, defineTool, file } from '../../core/define';
+import { bool, defineTool, wordlist as wordlistOpt } from '../../core/define';
 import { ToolError } from '../../core/errors';
 import type { FileInput, Output } from '../../core/types';
 import { buildWriteup, codeBlock } from '../../core/writeup';
 import { toolT } from '../../i18n/tool-text';
-import { toHex, utf8Decode, utf8Encode } from '../../lib/bytes';
+import { toHex, utf8Encode } from '../../lib/bytes';
 import type { EncryptInfo } from '../forensics/_pdf-crypt';
 import { encryptionLabel, permissionsAllowed, unlock } from '../forensics/_pdf-crypt';
 import { PdfDoc } from '../forensics/_pdf-doc';
 import { COMMON_PASSWORDS } from '../forensics/_passwords';
+import { crackWordlist, type WordlistProgress } from '../../core/wordlist';
+import { pageCaller, reportProgress } from '../../core/page-bridge';
 
 const T = toolT('pdf-crack');
-
-const MAX_CANDIDATES = 2000;
 
 /** hashcat mode for the PDF Standard security handler revision. */
 function hashcatMode(r: number): number {
@@ -51,20 +51,15 @@ function pdfHash(enc: EncryptInfo): string {
   return parts.join('*');
 }
 
-function candidates(wordlist: Uint8Array | null): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  const add = (w: string) => {
-    const t = w.trim();
-    if (t && !seen.has(t)) {
-      seen.add(t);
-      out.push(t);
-    }
-  };
-  if (wordlist) for (const line of utf8Decode(wordlist).split(/\r?\n/)) add(line);
-  for (const w of COMMON_PASSWORDS) add(w);
-  return out.slice(0, MAX_CANDIDATES);
-}
+const onProgress = pageCaller()
+  ? (p: WordlistProgress) =>
+      reportProgress({
+        bytesRead: p.bytesRead,
+        bytesTotal: p.bytesTotal,
+        tested: p.tested,
+        elapsed: p.elapsed,
+      })
+  : undefined;
 
 export default defineTool({
   id: 'pdf-crack',
@@ -90,8 +85,8 @@ export default defineTool({
     crack: bool('Try a short wordlist on the user password', true, {
       hint: 'Rederives the file key for each candidate — only weak user passwords are found here. Export the $pdf$ hash for a GPU run.',
     }),
-    wordlist: file('Wordlist (optional)', 'bytes', {
-      hint: 'One password per line; tried before the built-in list.',
+    wordlist: wordlistOpt('Wordlist (optional)', {
+      hint: 'Streamed from disk, any size (rockyou.txt, .gz ok); the built-in list is tried first.',
     }),
   },
   examples: [
@@ -147,25 +142,23 @@ export default defineTool({
     if (doc.unlocked?.ok && doc.unlocked.password === 'empty') {
       out.push({ type: 'note', level: 'info', text: T('note.empty') });
     } else if (crack && enc.supported) {
-      const cands = candidates(wordlist ? wordlist.bytes : null);
-      const start = Date.now();
-      let found: string | null = null;
-      for (const pw of cands) {
+      const test = async (pw: string): Promise<boolean> => {
         const r = await unlock(enc, [pw]);
-        if (r.ok && r.password === 'given') {
-          found = pw;
-          break;
-        }
-      }
-      if (found !== null) {
-        out.push({ type: 'kv', label: T('cracked'), entries: [[T('kv.pw'), found]] });
+        return r.ok && r.password === 'given';
+      };
+      const res = await crackWordlist(wordlist, test, {
+        builtins: COMMON_PASSWORDS,
+        onProgress,
+      });
+      if (res.found !== null) {
+        out.push({ type: 'kv', label: T('cracked'), entries: [[T('kv.pw'), res.found]] });
       } else {
-        out.push({ type: 'note', level: 'info', text: T('miss', { n: cands.length }) });
+        out.push({ type: 'note', level: 'info', text: T('miss', { n: res.tested }) });
       }
       out.push({
         type: 'text',
         label: T('speed'),
-        value: T('speed.val', { n: cands.length, ms: Date.now() - start }),
+        value: T('speed.val', { n: res.tested, ms: res.elapsed }),
       });
     }
 

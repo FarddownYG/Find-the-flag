@@ -8,18 +8,19 @@
  * match the stored 2 bytes and HMAC-SHA1(authKey, ciphertext) must match the 10-byte code.
  */
 import { createHMAC, createSHA1, pbkdf2 } from 'hash-wasm';
-import { bool, defineTool, file } from '../../core/define';
+import { bool, defineTool, wordlist as wordlistOpt } from '../../core/define';
 import { ToolError } from '../../core/errors';
 import type { FileInput, Output } from '../../core/types';
 import { buildWriteup, codeBlock, mdTable } from '../../core/writeup';
 import { toolT } from '../../i18n/tool-text';
-import { bytesEqualAt, toHex, utf8Decode, utf8Encode } from '../../lib/bytes';
+import { bytesEqualAt, toHex, utf8Encode } from '../../lib/bytes';
 import { parseZip } from '../forensics/_zip';
 import { COMMON_PASSWORDS } from '../forensics/_passwords';
+import { crackWordlist, type WordlistProgress } from '../../core/wordlist';
+import { pageCaller, reportProgress } from '../../core/page-bridge';
 
 const T = toolT('zip-aes-crack');
 
-const MAX_CANDIDATES = 5000;
 const KDF_ITERATIONS = 1000;
 /** WinZip AES strength code → { salt bytes, AES key bytes }. */
 const STRENGTH: Record<number, { salt: number; key: number }> = {
@@ -68,20 +69,15 @@ function zip2Hash(e: AesEntry): string {
   )}**${toHex(e.authCode)}*$/zip2$`;
 }
 
-function candidates(wordlist: Uint8Array | null): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  const add = (w: string) => {
-    const t = w.trim();
-    if (t && !seen.has(t)) {
-      seen.add(t);
-      out.push(t);
-    }
-  };
-  if (wordlist) for (const line of utf8Decode(wordlist).split(/\r?\n/)) add(line);
-  for (const w of COMMON_PASSWORDS) add(w);
-  return out.slice(0, MAX_CANDIDATES);
-}
+const onProgress = pageCaller()
+  ? (p: WordlistProgress) =>
+      reportProgress({
+        bytesRead: p.bytesRead,
+        bytesTotal: p.bytesTotal,
+        tested: p.tested,
+        elapsed: p.elapsed,
+      })
+  : undefined;
 
 export default defineTool({
   id: 'zip-aes-crack',
@@ -108,8 +104,8 @@ export default defineTool({
     crack: bool('Try a short wordlist on the password', true, {
       hint: 'Derives PBKDF2-HMAC-SHA1 for each candidate and checks the authentication code — only weak passwords are found here. Export the $zip2$ hash for a GPU run.',
     }),
-    wordlist: file('Wordlist (optional)', 'bytes', {
-      hint: 'One password per line; tried before the built-in list.',
+    wordlist: wordlistOpt('Wordlist (optional)', {
+      hint: 'Streamed from disk, any size (rockyou.txt, .gz ok); the built-in list is tried first.',
     }),
   },
   examples: [
@@ -146,44 +142,51 @@ export default defineTool({
     });
 
     if (crack) {
-      const cands = candidates(wordlist ? wordlist.bytes : null);
       const sha1 = createSHA1();
-      const start = Date.now();
-      for (const e of entries) {
+      const targets = entries.map((e) => ({ e, pw: null as string | null }));
+      const matches = async (e: (typeof entries)[number], pw: string): Promise<boolean> => {
         const { key } = STRENGTH[e.strength]!;
-        let found: string | null = null;
-        for (const pw of cands) {
-          const dk = await pbkdf2({
-            password: utf8Encode(pw),
-            salt: e.salt,
-            iterations: KDF_ITERATIONS,
-            hashLength: 2 * key + 2,
-            hashFunction: sha1,
-            outputType: 'binary',
-          });
-          // 2-byte verifier is a cheap prefilter; the 10-byte MAC is the real check.
-          if (dk[2 * key] !== e.verify[0] || dk[2 * key + 1] !== e.verify[1]) continue;
-          const hmac = await createHMAC(createSHA1(), dk.subarray(key, 2 * key));
-          hmac.init();
-          hmac.update(e.ciphertext);
-          const mac = hmac.digest('binary').subarray(0, 10);
-          if (bytesEqualAt(mac, e.authCode, 0)) {
-            found = pw;
-            break;
-          }
+        const dk = await pbkdf2({
+          password: utf8Encode(pw),
+          salt: e.salt,
+          iterations: KDF_ITERATIONS,
+          hashLength: 2 * key + 2,
+          hashFunction: sha1,
+          outputType: 'binary',
+        });
+        // 2-byte verifier is a cheap prefilter; the 10-byte MAC is the real check.
+        if (dk[2 * key] !== e.verify[0] || dk[2 * key + 1] !== e.verify[1]) return false;
+        const hmac = await createHMAC(createSHA1(), dk.subarray(key, 2 * key));
+        hmac.init();
+        hmac.update(e.ciphertext);
+        const mac = hmac.digest('binary').subarray(0, 10);
+        return bytesEqualAt(mac, e.authCode, 0);
+      };
+      const test = async (pw: string): Promise<boolean> => {
+        let all = true;
+        for (const tgt of targets) {
+          if (tgt.pw === null && (await matches(tgt.e, pw))) tgt.pw = pw;
+          if (tgt.pw === null) all = false;
         }
-        if (found !== null) {
+        return all;
+      };
+      const res = await crackWordlist(wordlist, test, {
+        builtins: COMMON_PASSWORDS,
+        onProgress,
+      });
+      for (const tgt of targets) {
+        if (tgt.pw !== null) {
           out.push({
             type: 'kv',
-            label: T('cracked', { name: e.name || '—' }),
-            entries: [[T('col.pw'), found]],
+            label: T('cracked', { name: tgt.e.name || '—' }),
+            entries: [[T('col.pw'), tgt.pw]],
           });
         }
       }
       out.push({
         type: 'text',
         label: T('speed'),
-        value: T('speed.val', { n: cands.length, ms: Date.now() - start }),
+        value: T('speed.val', { n: res.tested, ms: res.elapsed }),
       });
     }
 
