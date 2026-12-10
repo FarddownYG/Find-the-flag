@@ -10,6 +10,7 @@ import { clear, copyText, debounce, h } from './dom';
 import { renderAnalysis } from './analysis-view';
 import type { AnalysisSource } from './analysis-lessons';
 import { renderRecipe } from './recipe-view';
+import { renderCracking } from './cracking-view';
 import { renderResources } from './resources';
 import { search } from './search';
 import { flagSettings } from './settings';
@@ -23,6 +24,7 @@ export function mountApp(root: HTMLElement): void {
   let menuBtn = h('button');
   let resLink = h('a');
   let recipeLink = h('a');
+  let crackLink = h('a');
   let current = '';
 
   /** Everything around <main>; rebuilt when the language changes. */
@@ -66,6 +68,15 @@ export function mountApp(root: HTMLElement): void {
       },
       t('ui.recipe.navLink'),
     );
+    crackLink = h(
+      'a',
+      {
+        class: 'side-link',
+        href: '#/cracking',
+        'aria-current': current === 'cracking' ? 'page' : undefined,
+      },
+      t('ui.cracking.navLink'),
+    );
     const brand = () =>
       h(
         'a',
@@ -84,6 +95,7 @@ export function mountApp(root: HTMLElement): void {
         h('kbd', { class: 'search-kbd', 'aria-hidden': 'true' }, '/'),
       ),
       recipeLink,
+      crackLink,
       resLink,
       nav,
       settingsPanel(),
@@ -161,10 +173,14 @@ export function mountApp(root: HTMLElement): void {
     const m = location.hash.match(/^#\/tool\/([a-z0-9-]+)/);
     const tool = m ? getTool(m[1]!) : undefined;
     const onResources = /^#\/resources\b/.test(location.hash);
+    const onCracking = /^#\/cracking\b/.test(location.hash);
     const recipe = location.hash.match(/^#\/recipe(?:\/([A-Za-z0-9_-]*))?$/);
-    current = tool?.id ?? (onResources ? 'resources' : recipe ? 'recipe' : '');
+    current =
+      tool?.id ?? (onResources ? 'resources' : onCracking ? 'cracking' : recipe ? 'recipe' : '');
     if (onResources) resLink.setAttribute('aria-current', 'page');
     else resLink.removeAttribute('aria-current');
+    if (onCracking) crackLink.setAttribute('aria-current', 'page');
+    else crackLink.removeAttribute('aria-current');
     if (recipe) recipeLink.setAttribute('aria-current', 'page');
     else recipeLink.removeAttribute('aria-current');
     if (tool) {
@@ -173,6 +189,9 @@ export function mountApp(root: HTMLElement): void {
     } else if (recipe) {
       document.title = `${t('ui.recipe.title')} · Find The Flag`;
       teardown = renderRecipe(main, recipe[1] ?? '');
+    } else if (onCracking) {
+      document.title = `${t('ui.cracking.title')} · Find The Flag`;
+      renderCracking(main);
     } else if (onResources) {
       document.title = `${t('ui.resources.title')} · Find The Flag`;
       renderResources(main);
@@ -579,6 +598,7 @@ function renderHome(main: HTMLElement): () => void {
         'p',
         { class: 'home-links' },
         h('a', { class: 'side-link', href: '#/recipe' }, t('ui.recipe.navLink')),
+        h('a', { class: 'side-link', href: '#/cracking' }, t('ui.cracking.navLink')),
         h('a', { class: 'side-link', href: '#/resources' }, t('ui.resources.navLink')),
       ),
       drop,

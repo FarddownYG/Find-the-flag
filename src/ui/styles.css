@@ -1668,6 +1668,85 @@ tr.is-hl td:first-child {
   }
 }
 
+/* ---------- cracking directory ---------- */
+.cracking {
+  max-width: 1200px;
+}
+.crk-title {
+  font-size: var(--fs-3);
+  font-stretch: 112.5%;
+  margin: 0 0 4px;
+}
+.crk-lede {
+  color: var(--mute);
+  margin: 0 0 16px;
+  max-width: 78ch;
+}
+.crk-steps {
+  margin: 0 0 14px;
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+  max-width: 82ch;
+}
+.crk-steps li {
+  color: var(--text);
+}
+.crk-note {
+  color: var(--mute);
+  font-size: var(--fs-0);
+  max-width: 82ch;
+  margin: 0 0 24px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--line-strong);
+  background: var(--panel);
+  border-radius: var(--radius);
+}
+.crk-group {
+  margin: 0 0 26px;
+}
+.crk-group h2 {
+  font-size: var(--fs-2);
+  font-stretch: 112.5%;
+  margin: 0 0 10px;
+}
+.crk-table-wrap {
+  overflow-x: auto;
+}
+.crk-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-0);
+}
+.crk-table th,
+.crk-table td {
+  text-align: left;
+  vertical-align: top;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.crk-table th {
+  color: var(--faint);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.crk-tool a {
+  color: var(--sea);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.crk-exports {
+  color: var(--mute);
+}
+.crk-dash {
+  color: var(--faint);
+}
+.crk-foot {
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
 /* ---------- home: analysis report ---------- */
 .analysis-slot {
   margin: 14px 0 0;
