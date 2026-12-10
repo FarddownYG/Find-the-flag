@@ -197,8 +197,8 @@ export const SECTIONS: TaxSection[] = [
       {
         id: 'system',
         name: 'System password hashes',
-        keys: ['shadow', 'linux', 'windows', 'sam', 'ntlm'],
-        tools: ['shadow-crack', 'ntlm-crack'],
+        keys: ['shadow', 'linux', 'windows', 'sam', 'ntlm', 'md5', 'sha1', 'sha256'],
+        tools: ['hash-crack', 'shadow-crack', 'ntlm-crack'],
       },
       {
         id: 'network',

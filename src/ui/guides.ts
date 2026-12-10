@@ -36,6 +36,7 @@ export const GUIDES: Guide[] = [
     title: 'A hash: which tool?',
     on: ['hash', 'hashes', 'md5', 'sha1', 'sha256', 'sha512', 'bcrypt', 'empreinte', 'hachage'],
     pick: [
+      ['hash-crack', 'A raw MD5/SHA1/SHA256/SHA512/NTLM hash to crack with a wordlist.'],
       ['hash-identify', 'You do not know which hash it is: start here.'],
       ['hash', 'Compute hashes of a text or file to compare.'],
       ['shadow-crack', 'Lines from a Linux /etc/shadow file.'],
@@ -48,6 +49,7 @@ export const GUIDES: Guide[] = [
     title: 'A password to recover: what protects it?',
     on: ['password', 'mot de passe', 'mdp', 'craquer', 'cracker', 'crack', 'casser', 'bruteforce'],
     pick: [
+      ['hash-crack', 'A raw hash (MD5, SHA-1/256/512, NTLM) and a wordlist.'],
       ['zipcrypto-crack', 'A ZipCrypto ZIP with a file you partly know.'],
       ['zip-aes-crack', 'An AES (WinZip) ZIP.'],
       ['pdf-crack', 'A protected PDF.'],

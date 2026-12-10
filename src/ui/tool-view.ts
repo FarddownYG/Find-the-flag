@@ -22,8 +22,10 @@ import {
 } from '../core/prepare';
 import { defaultOptions, getTool } from '../core/registry';
 import { CancelledError, Runner } from '../core/runner';
+import { setProgressSink, type ProgressUpdate } from '../core/page-services';
 import type { AnyTool, KeypadKey, OptionSpec, OptionSpecs, OptionValues } from '../core/types';
 import { formatSize, fromBase64, fromHex, toHex } from '../lib/bytes';
+import { isGzipName } from '../core/wordlist';
 import { identify } from '../lib/signatures';
 import { clear, copyText, debounce, h } from './dom';
 import { glyphSvg } from './glyph';
@@ -195,6 +197,20 @@ export function renderTool(
     { type: 'button', class: 'btn btn-run', onclick: () => run() },
     t('ui.tool.run'),
   );
+  // Stop + progress bar: shown only while a long run (a wordlist crack) reports progress.
+  const stopBtn = h(
+    'button',
+    { type: 'button', class: 'btn btn-stop', hidden: true, onclick: () => stopRun() },
+    t('ui.tool.stop'),
+  );
+  const progBar = h('div', { class: 'prog-bar' });
+  const progText = h('span', { class: 'prog-text' });
+  const progress = h(
+    'div',
+    { class: 'tool-progress', hidden: true, role: 'status', 'aria-live': 'polite' },
+    h('div', { class: 'prog-track' }, progBar),
+    progText,
+  );
 
   root.append(
     h(
@@ -235,8 +251,10 @@ export function renderTool(
             { class: 'pane-head' },
             h('span', { class: 'pane-title' }, t('ui.tool.output')),
             status,
+            stopBtn,
             live ? null : runBtn,
           ),
+          progress,
           demoBanner,
           flagStrip,
           outBody,
@@ -461,22 +479,36 @@ export function renderTool(
       const picker = h('input', {
         type: 'file',
         hidden: true,
-        accept: spec.kind === 'image' ? 'image/*' : undefined,
+        accept:
+          spec.kind === 'image'
+            ? 'image/*'
+            : spec.kind === 'blob'
+              ? '.txt,.lst,.dic,.gz,.gzip,text/*'
+              : undefined,
         onchange: async () => {
           const f = picker.files?.[0];
           if (!f) return;
-          const bytes = new Uint8Array(await f.arrayBuffer());
           try {
-            setValue(key, await prepareInput(spec.kind, { bytes, name: f.name }));
+            if (spec.kind === 'blob') {
+              // A wordlist is kept as a handle and read as a stream in the worker: a 20 GB file is
+              // never loaded into the page's memory.
+              setValue(key, { blob: f, name: f.name, size: f.size, gz: isGzipName(f.name) });
+            } else {
+              const bytes = new Uint8Array(await f.arrayBuffer());
+              setValue(key, await prepareInput(spec.kind, { bytes, name: f.name }));
+            }
           } catch (e) {
             showError(e);
           }
         },
       });
-      const chosen =
-        v && typeof v === 'object' && 'name' in v
-          ? String((v as { name?: string }).name ?? 'file')
-          : null;
+      const chosenFile =
+        v && typeof v === 'object' && 'name' in v ? (v as { name?: string; size?: number }) : null;
+      const chosen = chosenFile
+        ? spec.kind === 'blob' && typeof chosenFile.size === 'number'
+          ? `${chosenFile.name ?? 'file'} (${formatSize(chosenFile.size)})`
+          : String(chosenFile.name ?? 'file')
+        : null;
       return h(
         'div',
         { class: 'opt' },
@@ -902,6 +934,32 @@ export function renderTool(
     );
   }
 
+  function stopRun() {
+    runner.cancel();
+    endProgress();
+    status.textContent = t('ui.tool.stopped');
+  }
+  function endProgress() {
+    setProgressSink(null);
+    progress.hidden = true;
+    stopBtn.hidden = true;
+  }
+  /** A crack reported progress: reveal the bar + Stop, and update them. */
+  function showProgress(p: ProgressUpdate) {
+    stopBtn.hidden = false;
+    progress.hidden = false;
+    const pct = p.bytesTotal > 0 ? Math.min(100, (p.bytesRead / p.bytesTotal) * 100) : 0;
+    progBar.style.width = p.bytesTotal > 0 ? `${pct}%` : '';
+    progBar.classList.toggle('is-indeterminate', p.bytesTotal === 0);
+    const sec = p.elapsed / 1000;
+    const rate = sec > 0 ? Math.round(p.tested / sec) : 0;
+    progText.textContent = t('ui.tool.crackProgress', {
+      tested: p.tested.toLocaleString(),
+      rate: rate.toLocaleString(),
+      pct: p.bytesTotal > 0 ? `${Math.floor(pct)}%` : '—',
+    });
+  }
+
   let runCount = 0;
   async function run() {
     const runId = ++runCount;
@@ -916,6 +974,9 @@ export function renderTool(
     clearTimeout(busyTimer);
     busyTimer = setTimeout(() => (status.textContent = t('ui.tool.running')), 200);
     root.classList.add('is-busy');
+    setProgressSink((p) => {
+      if (runId === runCount) showProgress(p);
+    });
     try {
       const key = raw.bytes ?? raw.file ?? raw.text;
       if (!prepared || prepared.key !== key) {
@@ -964,6 +1025,7 @@ export function renderTool(
       status.textContent = '';
       showError(e);
     } finally {
+      if (runId === runCount) endProgress();
       clearTimeout(busyTimer);
       root.classList.remove('is-busy');
     }
@@ -1031,6 +1093,7 @@ export function renderTool(
 
   return () => {
     offFlags();
+    setProgressSink(null);
     root.removeEventListener('dragover', onDragOver);
     root.removeEventListener('dragleave', onDragLeave);
     root.removeEventListener('drop', onDrop);

@@ -95,9 +95,21 @@ export interface BoolOption extends OptionBase<boolean> {
   type: 'bool';
 }
 
+/**
+ * A streamed file option (a wordlist): the page passes the File handle, nothing is read into
+ * memory, so a multi-gigabyte list is fine. The tool reads it line by line with core/wordlist.ts.
+ * `gz` marks a gzip-compressed list (decompressed in the stream).
+ */
+export interface WordlistFile {
+  blob: Blob;
+  name: string;
+  size: number;
+  gz: boolean;
+}
+
 /** A second file next to the main input (e.g. the other image to XOR with). Null until chosen. */
 export interface FileOption<
-  K extends 'bytes' | 'image' = 'bytes' | 'image',
+  K extends 'bytes' | 'image' | 'blob' = 'bytes' | 'image' | 'blob',
 > extends OptionBase<null> {
   type: 'file';
   kind: K;
@@ -117,7 +129,9 @@ export type OptionValues<O> = {
           ? ImageInput | null
           : O[K] extends FileOption<'bytes'>
             ? FileInput | null
-            : string;
+            : O[K] extends FileOption<'blob'>
+              ? WordlistFile | null
+              : string;
 };
 
 /** Example option values: file options take a sample name instead of loaded data. */

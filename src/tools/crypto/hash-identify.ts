@@ -215,6 +215,30 @@ export default defineTool({
         text: T('note.truncated', { max: MAX_LINES, count: lines.length }),
       });
     }
+
+    // A raw unsalted hash (MD5/SHA-1/256/512 or NTLM) can be cracked with a wordlist: offer a
+    // one-click hand-off to the hash cracker, pre-filled with every such hash.
+    const CRACKABLE = new Set(['0', '100', '1400', '1700', '1000']);
+    const crackable = results
+      .filter((r) => {
+        const top = r.candidates[0];
+        return top && CRACKABLE.has(top.hashcat) && /^[0-9a-f]+$/i.test(r.hash);
+      })
+      .map((r) => r.hash);
+    if (crackable.length) {
+      out.push({
+        type: 'actions',
+        label: T('crack.label'),
+        actions: [
+          {
+            label: T('crack.button'),
+            options: {},
+            primary: true,
+            open: { tool: 'hash-crack', text: crackable.join('\n') },
+          },
+        ],
+      });
+    }
     return out;
   },
 });

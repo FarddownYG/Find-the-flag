@@ -132,7 +132,8 @@ export async function resolveExampleOptions(
   const out: Record<string, unknown> = { ...options };
   for (const [key, spec] of Object.entries(tool.options ?? {})) {
     const v = out[key];
-    if (spec.type !== 'file' || !v || typeof v !== 'object' || !('sample' in v)) continue;
+    if (spec.type !== 'file' || spec.kind === 'blob') continue;
+    if (!v || typeof v !== 'object' || !('sample' in v)) continue;
     const name = String((v as { sample: string }).sample);
     out[key] = await prepareInput(spec.kind, { bytes: await loadSample(name), name });
   }

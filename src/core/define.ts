@@ -70,10 +70,21 @@ export function bool(
 }
 
 /** A second file input, e.g. file('Second image', 'image'). Its value is null until chosen. */
-export function file<const K extends 'bytes' | 'image'>(
+export function file<const K extends 'bytes' | 'image' | 'blob'>(
   label: string,
   kind: K,
   extra: Partial<Omit<FileOption<K>, 'type' | 'default' | 'label' | 'kind'>> = {},
 ): FileOption<K> {
   return { type: 'file', label, kind, default: null, ...extra };
+}
+
+/**
+ * A wordlist input read as a stream (core/wordlist.ts), so a 20 GB rockyou.txt costs no memory.
+ * Prefer this over file(label, 'bytes') for any password list.
+ */
+export function wordlist(
+  label = 'Wordlist (optional)',
+  extra: Partial<Omit<FileOption<'blob'>, 'type' | 'default' | 'label' | 'kind'>> = {},
+): FileOption<'blob'> {
+  return { type: 'file', label, kind: 'blob', default: null, ...extra };
 }
