@@ -2,22 +2,35 @@ import { selectFlags } from '../core/flags';
 import { resultToText } from '../core/result-text';
 import { CancelledError, Runner } from '../core/runner';
 import { getTool, TOOLS } from '../core/registry';
-import { CATEGORIES, type AnyTool, type Sample } from '../core/types';
+import type { AnyTool, Sample } from '../core/types';
 import { getLocale, LOCALES, isLocale, onLocaleChange, setLocale, t } from '../i18n';
-import { categoryBlurb, categoryName, toolDescription, toolName } from '../i18n/tool-text';
+import { toolDescription, toolName } from '../i18n/tool-text';
 import { formatSize, isValidUtf8, printableRatio, utf8Decode, utf8Encode } from '../lib/bytes';
 import { clear, copyText, debounce, h } from './dom';
 import { renderAnalysis } from './analysis-view';
 import type { AnalysisSource } from './analysis-lessons';
 import { renderCracking } from './cracking-view';
+import { guideTitle, guideWhen, guidesFor, pickFor } from './guides';
 import { search } from './search';
+import {
+  groupName,
+  placeOf,
+  sectionBlurb,
+  sectionName,
+  SECTIONS,
+  type TaxSection,
+} from './taxonomy';
 import { flagSettings } from './settings';
 import { renderTool, setPending } from './tool-view';
 import { holdFile } from './unload-guard';
 
+/** Sidebar sections the visitor unfolded, kept while they move between pages. */
+const openSections = new Set<string>();
+
 export function mountApp(root: HTMLElement): void {
   const main = h('main', { class: 'main', id: 'main', tabindex: '-1' });
   let nav = h('nav');
+  let guideBox = h('div');
   let searchBox = h('input');
   let menuBtn = h('button');
   let resLink = h('a');
@@ -28,6 +41,7 @@ export function mountApp(root: HTMLElement): void {
   /** Everything around <main>; rebuilt when the language changes. */
   function buildChrome(): Node[] {
     nav = h('nav', { class: 'toollist', 'aria-label': t('ui.nav.label') });
+    guideBox = h('div', { class: 'nav-guide', 'aria-live': 'polite' });
     searchBox = h('input', {
       type: 'search',
       class: 'search',
@@ -92,6 +106,7 @@ export function mountApp(root: HTMLElement): void {
         searchBox,
         h('kbd', { class: 'search-kbd', 'aria-hidden': 'true' }, '/'),
       ),
+      guideBox,
       recipeLink,
       crackLink,
       resLink,
@@ -123,42 +138,101 @@ export function mountApp(root: HTMLElement): void {
     return [h('a', { class: 'skip', href: '#main' }, t('ui.skip')), topbar, sidebar];
   }
 
+  /** One tool row: the name is the link, the one-line description sits under it. */
+  const navItem = (x: AnyTool, where?: string) =>
+    h(
+      'li',
+      { class: 'nav-item' },
+      h(
+        'a',
+        { href: `#/tool/${x.id}`, 'aria-current': x.id === current ? 'page' : undefined },
+        toolName(x),
+      ),
+      h('span', { class: 'nav-desc' }, toolDescription(x)),
+      where ? h('span', { class: 'nav-where' }, where) : null,
+    );
+
   function renderNav() {
     clear(nav);
-    // Best match first within each category (the registry order when nothing is typed).
-    const results = search(searchBox.value);
-    for (const cat of CATEGORIES) {
-      const tools = results.filter((x) => x.category === cat.id);
-      if (!tools.length) continue;
-      nav.append(
-        h(
-          'div',
-          { class: 'navgroup' },
-          h(
-            'h2',
-            null,
-            h('span', { class: `glyph glyph-${cat.id}`, 'aria-hidden': 'true' }),
-            categoryName(cat.id),
-          ),
-          h(
-            'ul',
-            null,
-            ...tools.map((x) =>
+    clear(guideBox);
+    const q = searchBox.value.trim();
+    // While searching, the page links step aside so the answer sits right under the box.
+    root.classList.toggle('is-searching', !!q);
+    if (!q) {
+      // Browsing: one folding section per kind of task, its groups inside.
+      for (const sec of SECTIONS) nav.append(navSection(sec));
+      return;
+    }
+    // Searching: when several tools share the task, say which to pick; then every match, best first.
+    for (const g of guidesFor(q)) {
+      const rows = pickFor(g, q).flatMap(([id, when]) => {
+        const tool = getTool(id);
+        return tool && !tool.hidden
+          ? [
               h(
                 'li',
                 null,
-                h(
-                  'a',
-                  { href: `#/tool/${x.id}`, 'aria-current': x.id === current ? 'page' : undefined },
-                  toolName(x),
-                ),
+                h('a', { href: `#/tool/${id}` }, toolName(tool)),
+                h('span', { class: 'nav-desc' }, guideWhen(g, id, when)),
               ),
-            ),
-          ),
-        ),
+            ]
+          : [];
+      });
+      guideBox.append(
+        h('section', { class: 'guide' }, h('h2', null, guideTitle(g)), h('ol', null, ...rows)),
       );
     }
-    if (!results.length) nav.append(h('p', { class: 'nav-empty' }, t('ui.search.none')));
+    const results = search(q);
+    if (!results.length) {
+      nav.append(h('p', { class: 'nav-empty' }, t('ui.search.none')));
+      return;
+    }
+    nav.append(
+      h(
+        'div',
+        { class: 'navgroup' },
+        h('h2', null, t('ui.nav.results', { count: results.length })),
+        h(
+          'ul',
+          null,
+          ...results.map((x) => {
+            const p = placeOf(x.id);
+            return navItem(x, p && `${sectionName(p.section)} › ${groupName(p.section, p.group)}`);
+          }),
+        ),
+      ),
+    );
+  }
+
+  function navSection(sec: TaxSection): HTMLElement {
+    const ids = sec.groups.flatMap((g) => g.tools);
+    const open = openSections.has(sec.id) || ids.includes(current);
+    const box = h(
+      'details',
+      { class: 'navsec', open },
+      h(
+        'summary',
+        null,
+        h('span', { class: 'navsec-name' }, sectionName(sec)),
+        h('span', { class: 'navsec-n' }, String(ids.filter((id) => getTool(id)).length)),
+      ),
+      ...sec.groups.map((g) => {
+        const tools = g.tools.map((id) => getTool(id)).filter((x): x is AnyTool => !!x);
+        return tools.length
+          ? h(
+              'div',
+              { class: 'navgroup' },
+              sec.groups.length > 1 ? h('h3', null, groupName(sec, g)) : null,
+              h('ul', null, ...tools.map((x) => navItem(x))),
+            )
+          : null;
+      }),
+    );
+    box.addEventListener('toggle', () => {
+      if (box.open) openSections.add(sec.id);
+      else openSections.delete(sec.id);
+    });
+    return box;
   }
 
   let teardown: (() => void) | null = null;
@@ -647,32 +721,43 @@ function renderHome(main: HTMLElement): () => void {
       h(
         'div',
         { class: 'index' },
-        ...CATEGORIES.map((cat) => {
-          const tools = TOOLS.filter((x) => x.category === cat.id);
-          if (!tools.length) return null;
+        ...SECTIONS.map((sec) => {
+          const count = sec.groups.flatMap((g) => g.tools).filter((id) => getTool(id)).length;
           return h(
-            'section',
+            'details',
             { class: 'index-cat' },
             h(
-              'h2',
+              'summary',
               null,
-              h('span', { class: `glyph glyph-${cat.id}`, 'aria-hidden': 'true' }),
-              categoryName(cat.id),
+              h('span', { class: 'index-name' }, sectionName(sec)),
+              h('span', { class: 'index-n' }, String(count)),
+              h('span', { class: 'index-blurb' }, sectionBlurb(sec)),
             ),
-            h('p', { class: 'index-blurb' }, categoryBlurb(cat.id)),
-            h(
-              'ul',
-              null,
-              ...tools.map((tool) =>
+            ...sec.groups.map((g) =>
+              h(
+                'div',
+                { class: 'index-group' },
+                sec.groups.length > 1 ? h('h3', null, groupName(sec, g)) : null,
                 h(
-                  'li',
+                  'ul',
                   null,
-                  h(
-                    'a',
-                    { href: `#/tool/${tool.id}` },
-                    h('span', null, toolName(tool)),
-                    h('small', null, toolDescription(tool)),
-                  ),
+                  ...g.tools.flatMap((id) => {
+                    const tool = getTool(id);
+                    return tool
+                      ? [
+                          h(
+                            'li',
+                            null,
+                            h(
+                              'a',
+                              { href: `#/tool/${tool.id}` },
+                              h('span', null, toolName(tool)),
+                              h('small', null, toolDescription(tool)),
+                            ),
+                          ),
+                        ]
+                      : [];
+                  }),
                 ),
               ),
             ),

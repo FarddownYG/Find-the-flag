@@ -1,6 +1,7 @@
 import { TOOLS } from '../core/registry';
 import type { AnyTool } from '../core/types';
 import { toolDescription, toolName } from '../i18n/tool-text';
+import { placeOf } from './taxonomy';
 
 /**
  * Sidebar search. Words are compared lowercase, without the accents of Latin letters ("décimal"
@@ -46,16 +47,57 @@ export function matchScore(tool: AnyTool, word: string): number {
   if (names.some((n) => n.includes(w))) return 60;
   if (tags.some((x) => x.includes(w))) return 50;
   if (desc.includes(w)) return 20;
+  // Everyday words of the tool's group, then of its section ("craquer", "photo", "capture"):
+  // below every word of the tool itself, so they widen a search without reordering it.
+  const place = placeOf(tool.id);
+  if (place?.group.keys.includes(w)) return 15;
+  if (place?.section.keys.includes(w)) return 10;
   return 0;
 }
 
-/** The tools matching every word of the query, best first (all of them for an empty query). */
+/**
+ * Small words of a sentence ("je veux craquer un zip", "how to read a pcap"): dropped from a
+ * query that has other words, so a question finds tools the way its keywords would.
+ */
+const STOP = new Set(
+  (
+    'je j veux voudrais aimerais cherche comment faire un une le la les l des de du d au aux ' +
+    'mon ma mes ce cette avec sans dans sur pour par et ou est en qui que quoi a ' +
+    'i want to how do the an of in on for with my this that is it and or from'
+  ).split(' '),
+);
+
+/** The words of a query that count: all of them, minus the small ones when others remain. */
+export function queryWords(q: string): string[] {
+  return parseQuery(q).words;
+}
+
+/** The words that count, and whether the query reads as a sentence (it had small words). */
+function parseQuery(q: string): { words: string[]; sentence: boolean } {
+  const words = normalize(q)
+    .replace(/\bmots? de passe\b/g, 'password')
+    .split(/[\s,;:!?'’]+/)
+    .filter(Boolean);
+  const kept = words.filter((w) => !STOP.has(w));
+  return kept.length
+    ? { words: kept, sentence: kept.length < words.length }
+    : { words, sentence: false };
+}
+
+/**
+ * The tools matching every word of the query, best first (all of them for an empty query). In a
+ * sentence ("lire une capture pcap"), a word no tool knows ("lire") is left out rather than
+ * emptying the list, as long as another word matches; a list of keywords must match them all.
+ */
 export function search(q: string, tools: readonly AnyTool[] = TOOLS): AnyTool[] {
-  const words = normalize(q).split(/\s+/).filter(Boolean);
-  if (!words.length) return [...tools];
+  const { words: all, sentence } = parseQuery(q);
+  if (!all.length) return [...tools];
+  const table = tools.map((t) => all.map((w) => matchScore(t, w)));
+  const known = all.map((_, j) => table.some((row) => row[j]! > 0));
+  const keep = sentence && known.some(Boolean) ? known : all.map(() => true);
   return tools
     .map((t, i) => {
-      const scores = words.map((w) => matchScore(t, w));
+      const scores = table[i]!.filter((_, j) => keep[j]);
       return { t, i, score: Math.min(...scores) && scores.reduce((a, b) => a + b, 0) };
     })
     .filter((r) => r.score > 0)

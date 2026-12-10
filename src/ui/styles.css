@@ -182,37 +182,132 @@ textarea {
 .toollist {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 2px;
   flex: 1;
 }
-.navgroup h2 {
+/* A folding section of the sidebar: name and tool count, its groups inside. */
+.navsec > summary {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
-  margin: 0 0 4px;
+  padding: 5px 8px;
+  cursor: pointer;
+  border-radius: 2px;
+  font-weight: 600;
+  font-stretch: 87.5%;
+  list-style: none;
+}
+.navsec > summary::-webkit-details-marker {
+  display: none;
+}
+.navsec > summary::before {
+  content: '▸';
+  color: var(--faint);
+  width: 10px;
+  flex: none;
+}
+.navsec[open] > summary::before {
+  content: '▾';
+}
+.navsec > summary:hover {
+  background: var(--panel);
+}
+.navsec-name {
+  flex: 1;
+  min-width: 0;
+}
+.navsec-n {
+  color: var(--faint);
+  font-size: var(--fs-0);
+  font-weight: 400;
+}
+.navsec[open] {
+  padding-bottom: 8px;
+}
+.navgroup h2,
+.navgroup h3 {
+  margin: 8px 0 2px 18px;
   font-size: var(--fs-0);
   font-weight: 500;
   color: var(--mute);
+  text-transform: none;
 }
-.navgroup ul {
+.navgroup h2 {
+  margin-left: 0;
+}
+.navgroup ul,
+.guide ol {
   list-style: none;
   margin: 0;
   padding: 0;
 }
-.navgroup a {
-  display: block;
+/* One tool: the name is the link, the whole row is clickable (the link covers it). */
+.nav-item,
+.guide li {
+  position: relative;
+  display: grid;
   padding: 3px 8px 3px 18px;
-  text-decoration: none;
-  font-stretch: 87.5%;
   border-radius: 2px;
-  color: var(--text);
 }
-.navgroup a:hover {
+.nav-item:hover,
+.guide li:hover {
   background: var(--panel);
 }
-.navgroup a[aria-current='page'] {
+.navgroup a,
+.guide a {
+  text-decoration: none;
+  font-stretch: 87.5%;
+  color: var(--text);
+}
+.nav-item a::after,
+.guide li a::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.nav-item:has(a[aria-current='page']) {
   background: var(--raised);
   box-shadow: inset 2px 0 0 var(--signal);
+}
+.nav-desc,
+.nav-where {
+  font-size: var(--fs-0);
+  color: var(--faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nav-where {
+  color: var(--mute);
+}
+/* "Which one to pick" box above the search results. */
+.is-searching .sidebar > .side-link {
+  display: none;
+}
+.nav-guide:empty {
+  display: none;
+}
+.guide {
+  border: 1px solid var(--line-strong);
+  border-left: 2px solid var(--signal);
+  border-radius: var(--radius);
+  padding: 8px 0 6px;
+  background: var(--panel);
+}
+.guide h2 {
+  margin: 0 10px 4px;
+  font-size: var(--fs-1);
+  font-weight: 600;
+}
+.guide li {
+  padding-left: 10px;
+}
+.guide li:hover {
+  background: var(--raised);
+}
+.guide .nav-desc {
+  white-space: normal;
+  color: var(--mute);
 }
 .nav-empty {
   color: var(--mute);
@@ -1032,30 +1127,68 @@ tr.is-hl td:first-child {
 .index {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 30px 40px;
+  gap: 12px 24px;
+  align-items: start;
   margin-top: 48px;
   padding-top: 26px;
   border-top: 1px solid var(--line);
 }
-.index-cat h2 {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: var(--fs-2);
-  font-stretch: 112.5%;
-  margin: 0;
+.index-cat {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
 }
-.index-blurb {
+.index-cat[open] {
+  grid-column: 1 / -1;
+}
+.index-cat > summary {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 10px;
+  padding: 12px 14px;
+  cursor: pointer;
+  list-style: none;
+}
+.index-cat > summary::-webkit-details-marker {
+  display: none;
+}
+.index-name {
+  font-size: var(--fs-2);
+  font-weight: 700;
+  font-stretch: 112.5%;
+}
+.index-name::before {
+  content: '▸ ';
   color: var(--faint);
-  margin: 2px 0 10px 21px;
+}
+.index-cat[open] .index-name::before {
+  content: '▾ ';
+}
+.index-n {
+  color: var(--faint);
   font-size: var(--fs-0);
 }
-.index-cat ul {
+.index-blurb {
+  grid-column: 1 / -1;
+  color: var(--mute);
+  font-size: var(--fs-0);
+}
+.index-cat[open] > .index-group {
+  padding: 0 14px 10px 30px;
+}
+.index-group h3 {
+  margin: 8px 0 4px;
+  font-size: var(--fs-1);
+  color: var(--mute);
+  font-weight: 500;
+}
+.index-group ul {
   list-style: none;
   margin: 0;
-  padding: 0 0 0 21px;
+  padding: 0;
   display: grid;
-  gap: 2px;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 2px 24px;
 }
 .index-cat a {
   display: grid;
@@ -1069,6 +1202,11 @@ tr.is-hl td:first-child {
   color: var(--mute);
   font-size: var(--fs-0);
   font-stretch: 87.5%;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
 }
 .index-cat a:hover span {
   text-decoration: underline;
