@@ -507,7 +507,7 @@ function tables(scan: Scan, data: UnicodeData): Output[] {
 function hollowayBlocks(input: string): Output[] {
   const d = decodeHolloway(input);
   if (!d) return [];
-  const message = d.message.replace(/\s+$/, '');
+  const message = d.message.trimEnd();
   const out: Output[] = [];
   const flag = findFlags(message, buildFlagRegex(), 1)[0]?.value;
   const readable = flag !== undefined || hollowayReadable(message);

@@ -71,7 +71,7 @@ export function decodeHolloway(text: string): HollowayResult | null {
  * letters, and ordinary word lengths — enough to tell a real hidden sentence from chance.
  */
 export function hollowayReadable(message: string): boolean {
-  const s = message.replace(/\s+$/, '');
+  const s = message.trimEnd();
   if (s.length < 12) return false;
   const tokens = s.split(/\s+/).filter(Boolean);
   if (tokens.length < 3) return false;
