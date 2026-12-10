@@ -7,8 +7,8 @@ test.describe('resources directory', () => {
     await page.goto('./#/resources');
 
     const cards = page.locator('.res-card');
-    await expect(cards).toHaveCount(63);
-    await expect(page.locator('.res-count')).toContainText('63');
+    await expect(cards).toHaveCount(73);
+    await expect(page.locator('.res-count')).toContainText('73');
 
     // Every link opens in a new tab and is a real external URL.
     const first = page.locator('.res-link').first();
@@ -18,7 +18,7 @@ test.describe('resources directory', () => {
 
     // Category filter narrows the list.
     await page.selectOption('select[aria-label="Category"]', 'crypto');
-    await expect(cards).toHaveCount(20);
+    await expect(cards).toHaveCount(23);
 
     // Type filter composes with it; reset category first.
     await page.selectOption('select[aria-label="Category"]', '');
@@ -26,7 +26,7 @@ test.describe('resources directory', () => {
     await expect(cards.first()).toBeVisible();
     const trainCount = await cards.count();
     expect(trainCount).toBeGreaterThan(0);
-    expect(trainCount).toBeLessThan(63);
+    expect(trainCount).toBeLessThan(73);
 
     // Search with no match shows the empty state.
     await page.selectOption('select[aria-label="Type"]', '');

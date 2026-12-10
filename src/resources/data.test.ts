@@ -3,13 +3,21 @@ import {
   RESOURCE_CATEGORIES,
   RESOURCE_KINDS,
   RESOURCE_SOURCE,
+  RESOURCE_SOURCE_FTF,
   RESOURCES,
   type Resource,
 } from './data';
 
 describe('the resource directory', () => {
-  it('has exactly 63 entries (65 from the source minus Skrapp and Epieos)', () => {
-    expect(RESOURCES).toHaveLength(63);
+  it('has 63 entries from the source (65 minus Skrapp and Epieos) plus 10 added by FTF', () => {
+    expect(RESOURCES.filter((r) => r.source === RESOURCE_SOURCE)).toHaveLength(63);
+    expect(RESOURCES.filter((r) => r.source === RESOURCE_SOURCE_FTF)).toHaveLength(10);
+    expect(RESOURCES).toHaveLength(73);
+  });
+
+  it('lists the major training platforms (Root-Me, TryHackMe, Hack The Box)', () => {
+    const ids = RESOURCES.filter((r) => r.category === 'training').map((r) => r.id);
+    for (const id of ['root-me', 'tryhackme', 'hackthebox']) expect(ids).toContain(id);
   });
 
   it('has a unique id for every entry', () => {
@@ -39,7 +47,7 @@ describe('the resource directory', () => {
     for (const r of RESOURCES) {
       expect(r.name.trim(), r.id).not.toBe('');
       expect(r.description.trim(), r.id).not.toBe('');
-      expect(r.source, r.id).toBe(RESOURCE_SOURCE);
+      expect([RESOURCE_SOURCE, RESOURCE_SOURCE_FTF], r.id).toContain(r.source);
     }
   });
 

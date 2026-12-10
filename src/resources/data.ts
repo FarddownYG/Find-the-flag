@@ -44,9 +44,78 @@ export const RESOURCE_SOURCE = 'gregalletti/CTF_tools';
 export const RESOURCE_SOURCE_URL = 'https://github.com/gregalletti/CTF_tools';
 
 const S = RESOURCE_SOURCE;
+/** Entries added by Find The Flag itself (major training platforms and crackers the source lacked). */
+export const RESOURCE_SOURCE_FTF = 'Find The Flag';
+const F = RESOURCE_SOURCE_FTF;
 
 export const RESOURCES: Resource[] = [
   // ---------- training ----------
+  {
+    id: 'root-me',
+    name: 'Root-Me',
+    url: 'https://www.root-me.org/',
+    category: 'training',
+    kind: 'train',
+    description:
+      "Plateforme française de challenges (crypto, stégano, forensic, web, réseau…), source d'inspiration de nombreux outils FTF",
+    source: F,
+  },
+  {
+    id: 'tryhackme',
+    name: 'TryHackMe',
+    url: 'https://tryhackme.com/',
+    category: 'training',
+    kind: 'train',
+    description:
+      'Salles guidées pas à pas et parcours, idéal pour débuter en sécurité offensive et défensive',
+    source: F,
+  },
+  {
+    id: 'hackthebox',
+    name: 'Hack The Box',
+    url: 'https://www.hackthebox.com/',
+    category: 'training',
+    kind: 'train',
+    description:
+      'Machines vulnérables et challenges (crypto, forensic, reverse, pwn), niveau intermédiaire à avancé',
+    source: F,
+  },
+  {
+    id: 'ctftime',
+    name: 'CTFtime',
+    url: 'https://ctftime.org/',
+    category: 'training',
+    kind: 'ref',
+    description: 'Calendrier des CTF en ligne, classements des équipes et write-ups',
+    source: F,
+  },
+  {
+    id: 'cryptohack',
+    name: 'CryptoHack',
+    url: 'https://cryptohack.org/',
+    category: 'training',
+    kind: 'train',
+    description: 'Challenges de cryptographie progressifs (RSA, AES, courbes elliptiques…)',
+    source: F,
+  },
+  {
+    id: 'pwn-college',
+    name: 'pwn.college',
+    url: 'https://pwn.college/',
+    category: 'training',
+    kind: 'train',
+    description: "Cours et exercices d'exploitation binaire et de bas niveau",
+    source: F,
+  },
+  {
+    id: 'portswigger-academy',
+    name: 'PortSwigger Web Security Academy',
+    url: 'https://portswigger.net/web-security',
+    category: 'training',
+    kind: 'train',
+    description: 'Labs web gratuits (injections SQL, XSS, SSRF…) avec explications détaillées',
+    source: F,
+  },
   {
     id: 'picoctf',
     name: 'picoCTF',
@@ -251,6 +320,34 @@ export const RESOURCES: Resource[] = [
     kind: 'web',
     description: "Base de factorisations d'entiers connues",
     source: S,
+  },
+  {
+    id: 'hashcat',
+    name: 'hashcat',
+    url: 'https://hashcat.net/hashcat/',
+    category: 'crypto',
+    kind: 'local',
+    description:
+      'Craqueur de mots de passe sur GPU ; reçoit les fichiers de hash exportés par les outils FTF',
+    source: F,
+  },
+  {
+    id: 'hashcat-example-hashes',
+    name: 'hashcat : exemples de hashs',
+    url: 'https://hashcat.net/wiki/doku.php?id=example_hashes',
+    category: 'crypto',
+    kind: 'ref',
+    description: "Table des modes hashcat (-m) avec un hash d'exemple pour chacun",
+    source: F,
+  },
+  {
+    id: 'john-the-ripper',
+    name: 'John the Ripper',
+    url: 'https://www.openwall.com/john/',
+    category: 'crypto',
+    kind: 'local',
+    description: 'Craqueur de mots de passe sur CPU, avec les extracteurs *2john',
+    source: F,
   },
   {
     id: 'crackstation',
