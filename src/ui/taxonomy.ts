@@ -36,7 +36,7 @@ export const SECTIONS: TaxSection[] = [
         id: 'text',
         name: 'A text or a string',
         keys: ['texte', 'text', 'chaine', 'string'],
-        tools: ['auto-decode', 'cipher-identify', 'hash-identify'],
+        tools: ['auto-decode', 'cipher-identify', 'hash-identify', 'letter-digit'],
       },
       {
         id: 'file',
