@@ -9,7 +9,7 @@
  * refused, never attacked.
  */
 import { inflateSync, zipSync } from 'fflate';
-import { bool, defineTool, file, number } from '../../core/define';
+import { bool, defineTool, file, number, text } from '../../core/define';
 import { ToolError } from '../../core/errors';
 import type { FileInput, Output } from '../../core/types';
 import { toolT } from '../../i18n/tool-text';
@@ -82,6 +82,37 @@ interface Known {
   offset: number;
   /** How the plaintext was obtained, for the trace. */
   source: string;
+}
+
+/**
+ * A guessed plaintext typed in the box: UTF-8, with \n \r \t \\ and \xNN escapes so a file's
+ * exact bytes (trailing newline included) can be written on one line.
+ */
+export function typedPlaintext(s: string): Uint8Array {
+  const out: number[] = [];
+  const enc = new TextEncoder();
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]!;
+    if (c === '\\' && i + 1 < s.length) {
+      const n = s[i + 1]!;
+      const simple: Record<string, number> = { n: 10, r: 13, t: 9, '\\': 92, '0': 0 };
+      if (n in simple) {
+        out.push(simple[n]!);
+        i++;
+        continue;
+      }
+      const hex = /^x([0-9a-fA-F]{2})/.exec(s.slice(i + 1));
+      if (hex) {
+        out.push(parseInt(hex[1]!, 16));
+        i += 3;
+        continue;
+      }
+    }
+    const cp = s.codePointAt(i)!;
+    if (cp > 0xffff) i++;
+    out.push(...enc.encode(String.fromCodePoint(cp)));
+  }
+  return Uint8Array.from(out);
 }
 
 /**
@@ -355,6 +386,10 @@ export default defineTool({
     'zip password',
     'plaintext attack',
     'hashcat 17200',
+    'clair connu',
+    'texte clair',
+    'crc32',
+    'crc',
   ],
   input: 'bytes',
   placeholder: 'Drop the encrypted ZIP (traditional ZipCrypto)',
@@ -367,6 +402,9 @@ export default defineTool({
     }),
     known: file('Known plaintext file', 'bytes', {
       hint: 'A file you believe is inside (for STORED entries). Its CRC-32 is checked against the archive first — a match confirms the plaintext before any cracking.',
+    }),
+    knownText: text('…or type the known plaintext', '', {
+      hint: 'The exact content of a file you believe is inside, e.g. a standard config file. Escapes: \\n (newline), \\t, \\r, \\xNN. Its CRC-32 is compared with every entry first, so you know at once if the guess is exact.',
     }),
     plaintextArchive: file('Plaintext archive (for DEFLATE)', 'bytes', {
       hint: 'For DEFLATE entries the known plaintext is the compressed stream. Zip the known file locally with the same tool/level (e.g. `zip -6 known.zip known.txt`) and drop that archive here.',
@@ -398,7 +436,13 @@ export default defineTool({
       expect: 'FTF{zipcrypto_password_attack}',
     },
   ],
-  async run({ bytes, name }, { crack, wordlist, known, plaintextArchive, offset, reEmit }) {
+  async run(
+    { bytes, name },
+    { crack, wordlist, known: knownFile, knownText, plaintextArchive, offset, reEmit },
+  ) {
+    const known: FileInput | null =
+      knownFile ??
+      (knownText ? { bytes: typedPlaintext(knownText), name: T('value.typed') } : null);
     if (bytes.length === 0) throw new ToolError(T('error.empty'));
     const info = parseZip(bytes);
     if (!info) throw new ToolError(T('error.notZip'));

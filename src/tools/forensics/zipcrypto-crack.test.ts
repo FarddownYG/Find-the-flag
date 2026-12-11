@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { resultToText } from '../../core/result-text';
 import { ToolError } from '../../core/errors';
-import tool from './zipcrypto-crack';
+import tool, { typedPlaintext } from './zipcrypto-crack';
 
 const sample = (n: string) => new Uint8Array(readFileSync(`public/samples/${n}`));
 const fileInput = (n: string) => ({ bytes: sample(n), name: n });
@@ -12,6 +12,7 @@ interface Opts {
   crack: boolean;
   wordlist: { bytes: Uint8Array; name: string } | null;
   known: { bytes: Uint8Array; name: string } | null;
+  knownText: string;
   plaintextArchive: { bytes: Uint8Array; name: string } | null;
   offset: number;
   reEmit: boolean;
@@ -20,6 +21,7 @@ const DEFAULTS: Opts = {
   crack: true,
   wordlist: null,
   known: null,
+  knownText: '',
   plaintextArchive: null,
   offset: 0,
   reEmit: true,
@@ -35,6 +37,23 @@ describe('zipcrypto-crack', () => {
     const text = await run('zipcrack-stored.zip', { known: fileInput('zipcrack-note.txt') });
     expect(text).toContain('FTF{zipcrypto_known_plaintext}');
   }, 60000);
+
+  it('cracks from a typed known plaintext (escapes, CRC-confirmed)', async () => {
+    const note = new TextDecoder().decode(sample('zipcrack-note.txt'));
+    const typed = note.replace(/\\/g, '\\\\').replace(/\n/g, '\\n');
+    expect(typedPlaintext(typed)).toEqual(sample('zipcrack-note.txt'));
+    const text = await run('zipcrack-stored.zip', { knownText: typed });
+    expect(text).toContain('FTF{zipcrypto_known_plaintext}');
+  }, 60000);
+
+  it('typed plaintext: escapes and a wrong guess caught by the CRC', async () => {
+    expect(Array.from(typedPlaintext('a\\n\\t\\x41\\\\é'))).toEqual([
+      97, 10, 9, 0x41, 92, 0xc3, 0xa9,
+    ]);
+    await expect(
+      run('zipcrack-stored.zip', { knownText: '$em-base: 16px !default;\\n' }),
+    ).rejects.toThrow(/CRC|crc/);
+  });
 
   it('cracks a DEFLATE ZipCrypto archive from a plaintext archive', async () => {
     const text = await run('zipcrack-deflate.zip', {
