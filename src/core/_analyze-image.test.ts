@@ -22,6 +22,14 @@ describe('detectImage on the fixtures', () => {
     expect(f.find((x) => x.flag)?.confidence).toBe('confirmed');
   });
 
+  it('stego-qr-plane.png: the QR in blue bit 0 is read, not the decoy in view', async () => {
+    const f = await detectImage(sample('stego-qr-plane.png'));
+    const hit = f.find((x) => x.flag === 'FTF{qr_in_blue_lsb}');
+    expect(hit?.confidence).toBe('confirmed');
+    expect(hit?.detail).toBe('qr:B0');
+    expect(f.some((x) => x.title.includes('wrong QR'))).toBe(false);
+  });
+
   it('stego-pvd.png yields FTF{pvd_serpentine}', async () => {
     const f = await detectImage(sample('stego-pvd.png'));
     expect(flags(f)).toContain('FTF{pvd_serpentine}');

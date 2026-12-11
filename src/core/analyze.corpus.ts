@@ -52,6 +52,11 @@ export const CORPUS: CorpusEntry[] = [
   },
   { file: 'audio-stego-lsb.wav', technique: 'WAV LSB', expect: { flag: 'FTF{wav_lsb}' } },
   {
+    file: 'stego-qr-plane.png',
+    technique: 'QR code in blue bit 0, decoy QR in view',
+    expect: { flag: 'FTF{qr_in_blue_lsb}' },
+  },
+  {
     file: 'stego-trailing.png',
     technique: 'ZIP after PNG IEND',
     expect: { flag: 'flag{appended_after_iend}' },

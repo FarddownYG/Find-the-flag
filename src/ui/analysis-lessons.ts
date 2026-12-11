@@ -158,6 +158,8 @@ function toolForMethod(detail: string | undefined): OpenTarget | undefined {
       return { tool: 'pvd' };
     case 'pit':
       return { tool: 'pit' };
+    case 'qr':
+      return { tool: 'qr' };
     case 'symbol-words':
       return { tool: 'symbol-words', as: 'text' };
     default:
@@ -216,6 +218,9 @@ export function redoFor(f: Finding, source?: AnalysisSource): Redo {
     case 'stego-lsb-zone':
       open.push({ tool: 'lsb' });
       commands.push(`zsteg -a ${file}`);
+      break;
+    case 'stego-qr':
+      open.push({ tool: 'qr' });
       break;
     case 'stego-pvd':
       open.push({ tool: 'pvd' });

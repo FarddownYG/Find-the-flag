@@ -5,11 +5,12 @@ import { resultToText } from '../../core/result-text';
 import type { ImageInput, Output, RgbaImage } from '../../core/types';
 import { utf8Decode, utf8Encode } from '../../lib/bytes';
 import { qrEncode, renderQr } from './_qr-encode';
+import { scanQrPlanes } from './_qr-planes';
 import { scanQr } from './_qr-scan';
 import qr from './qr';
 
 const asInput = (image: RgbaImage): ImageInput => ({ bytes: new Uint8Array(), image });
-const run = (image: RgbaImage) => qr.run(asInput(image), {}) as Output[];
+const run = (image: RgbaImage) => qr.run(asInput(image), { planes: false }) as Output[];
 const text = (out: Output[]) => {
   const t = out.find((o) => o.type === 'text');
   return t?.type === 'text' ? t.value : null;
@@ -198,3 +199,55 @@ describe('test encoder', () => {
     }
   });
 });
+
+describe('qr: codes hidden in a bit plane', () => {
+  async function planeSample(): Promise<RgbaImage> {
+    const bytes = new Uint8Array(
+      readFileSync(new URL('../../../public/samples/stego-qr-plane.png', import.meta.url)),
+    );
+    return ((await prepareInput('image', { bytes })) as ImageInput).image;
+  }
+
+  it('reads the decoy in view and the real code in blue bit 0', async () => {
+    const out = qr.run(asInput(await planeSample()), { planes: true }) as Output[];
+    const all = resultToText(out);
+    expect(all).toContain('Sorry, wrong QR code :)');
+    expect(all).toContain('FTF{qr_in_blue_lsb}');
+    expect(all).toMatch(/B.*bit 0/);
+    expect(out.some((o) => o.type === 'image')).toBe(true);
+  });
+
+  it('without the plane search only the decoy shows', async () => {
+    const all = resultToText(qr.run(asInput(await planeSample()), { planes: false }) as Output[]);
+    expect(all).toContain('Sorry, wrong QR code :)');
+    expect(all).not.toContain('FTF{qr_in_blue_lsb}');
+  });
+
+  it('finds a code in a high bit of a noisy picture and stays quiet on noise', () => {
+    const qrImg = renderQr(qrEncode('FTF{green_bit_3}'), 4, 4);
+    const side = qrImg.width;
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) >>> 16) & 0xff;
+    const data = new Uint8ClampedArray(side * side * 4);
+    for (let i = 0; i < data.length; i += 4) {
+      data[i] = rnd();
+      data[i + 1] = (rnd() & ~8) | (qrImg.data[i]! ? 8 : 0);
+      data[i + 2] = rnd();
+      data[i + 3] = 255;
+    }
+    const noisy = { width: side, height: side, data };
+    expect(resultToText(qr.run(asInput(noisy), { planes: true }) as Output[])).toContain(
+      'FTF{green_bit_3}',
+    );
+    const noise = {
+      width: side,
+      height: side,
+      data: data.map((v, i) => (i % 4 === 3 ? 255 : (v * 7 + i) & 0xff)),
+    };
+    expect(scanQrPlanesCount(noise)).toBe(0);
+  });
+});
+
+function scanQrPlanesCount(img: RgbaImage): number {
+  return scanQrPlanes(img).length;
+}

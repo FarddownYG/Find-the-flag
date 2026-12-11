@@ -375,6 +375,100 @@ const QR_MODULES = [
   write('stego-qr.png', encode({ width: side, height: side, data, depth: 8, channels: 1 }));
 }
 
+// ---------- 6b. stego-qr-plane.png: a decoy QR in view, the real one in blue bit 0 ----------
+// Module matrices from src/tools/stego/_qr-encode.ts (qr.test.ts decodes this PNG). The hidden
+// code is the whole blue bit-0 plane; the visible one says it is the wrong code.
+
+const QR_HIDDEN = [
+  '#######.#.#.#...#.#######',
+  '#.....#..######.#.#.....#',
+  '#.###.#.###..#.##.#.###.#',
+  '#.###.#.###.#####.#.###.#',
+  '#.###.#.#..###.##.#.###.#',
+  '#.....#...##.##.#.#.....#',
+  '#######.#.#.#.#.#.#######',
+  '..........#.#...#........',
+  '####..#.#.####.###..###.#',
+  '#.###..##.#.##..####....#',
+  '.##.####.#####..#.#...#..',
+  '#.#.....###....#.##.###..',
+  '#.#.###.###.#.#.###.#.###',
+  '.#..#..#.#.##.#.#####.#..',
+  '.#.####....#.#.......#.#.',
+  '#.......#..#..###...#....',
+  '..##.###.##.#.#.#######..',
+  '........#.#...#.#...#.#..',
+  '#######..##..##.#.#.#..##',
+  '#.....#..###.####...##..#',
+  '#.###.#..#...##.######...',
+  '#.###.#.#.#......##.##.##',
+  '#.###.#.#.#...##.####.##.',
+  '#.....#.##.#####.##.###..',
+  '#######.####......###..##\n',
+];
+const QR_DECOY = [
+  '#######...#.##..#.#######',
+  '#.....#.#.#..####.#.....#',
+  '#.###.#.....#.#...#.###.#',
+  '#.###.#.###.####..#.###.#',
+  '#.###.#..#......#.#.###.#',
+  '#.....#.##.##.##..#.....#',
+  '#######.#.#.#.#.#.#######',
+  '.........###...#.........',
+  '#####.####.#.###.#.#.#.#.',
+  '#.###.....#.#......#.#.#.',
+  '#....##.#.#...##.#..#####',
+  '..#....##...#.#..#.....#.',
+  '###.#.#.###.##.######.##.',
+  '##.#.#..#......##..#.#...',
+  '#.#.###...###..###.######',
+  '#....#.#####...#...#...#.',
+  '#.###.##..##.#.######.#.#',
+  '........#...###.#...#####',
+  '#######.#....#.##.#.#..##',
+  '#.....#...#.#...#...##.#.',
+  '#.###.#.#.#.##.##########',
+  '#.###.#.#....#.#.####.###',
+  '#.###.#.#.###..#...#.#..#',
+  '#.....#.##.#..#####..#..#',
+  '#######.#.###..#.#...####\n',
+];
+
+{
+  const SCALE = 5;
+  const side = (QR_HIDDEN.length + 8) * SCALE;
+  const rand = prng(0x9a11e);
+  const rgb = new Uint8Array(side * side * 3);
+  for (let y = 0; y < side; y++) {
+    for (let x = 0; x < side; x++) {
+      const i = (y * side + x) * 3;
+      // A soft gradient with noise: a photo-like carrier.
+      rgb[i] = Math.min(255, 90 + x / 2 + rand() * 12);
+      rgb[i + 1] = Math.min(255, 70 + y / 2 + rand() * 12);
+      rgb[i + 2] = Math.min(255, 120 + (x + y) / 4 + rand() * 12);
+    }
+  }
+  const DS = 3;
+  const dq = 4;
+  for (let y = 0; y < (QR_DECOY.length + 2 * dq) * DS; y++) {
+    for (let x = 0; x < (QR_DECOY.length + 2 * dq) * DS; x++) {
+      const dark = QR_DECOY[Math.floor(y / DS) - dq]?.[Math.floor(x / DS) - dq] === '#';
+      rgb.fill(dark ? 0 : 255, (y * side + x) * 3, (y * side + x) * 3 + 3);
+    }
+  }
+  for (let y = 0; y < side; y++) {
+    for (let x = 0; x < side; x++) {
+      const dark = QR_HIDDEN[Math.floor(y / SCALE) - 4]?.[Math.floor(x / SCALE) - 4] === '#';
+      const i = (y * side + x) * 3 + 2;
+      rgb[i] = (rgb[i] & 0xfe) | (dark ? 0 : 1);
+    }
+  }
+  write(
+    'stego-qr-plane.png',
+    encode({ width: side, height: side, data: rgb, depth: 8, channels: 3 }),
+  );
+}
+
 // ---------- 7. stego-exif.jpg: tiny JPEG with EXIF (text, GPS, thumbnail) ----------
 
 /** Baseline grayscale JPEG made of flat 8x8 blocks (custom Huffman tables, no DCT needed). */

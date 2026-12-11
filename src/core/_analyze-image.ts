@@ -36,6 +36,8 @@ import {
   type PitSettings,
 } from '../tools/stego/_pit';
 import { parsePng, pngTexts } from '../tools/stego/_png';
+import { CHANNEL_LETTERS, scanQrPlanes } from '../tools/stego/_qr-planes';
+import { scanQrQuick } from '../tools/stego/_qr-scan';
 import { decodeImageExact } from './decode-image';
 import type { RgbaImage } from './types';
 import type { Finding } from './analyze';
@@ -372,6 +374,38 @@ function statisticFindings(img: RgbaImage): Finding[] {
   ];
 }
 
+// ---------- QR code in a bit plane ----------
+
+/** Above this many pixels the plane QR scan is skipped (one jsQR pass per plane). */
+const MAX_QR_PIXELS = 4_000_000;
+
+/**
+ * A QR code drawn into the low bits of a channel (blue bit 0, say): invisible in the picture,
+ * plain in its plane. jsQR needs finder patterns and a valid Reed-Solomon block, so noise never
+ * decodes: a hit is real. A flag in it is proof; any other payload is probable.
+ */
+function qrPlaneFindings(img: RgbaImage): Finding[] {
+  if (img.width * img.height > MAX_QR_PIXELS) return [];
+  // A code in plain view shows in every plane too: only what the picture hides counts.
+  const visible = new Set(scanQrQuick(img, 4).hits.map((h) => h.code.data));
+  const hidden = scanQrPlanes(img, { bits: [0, 1], minAgree: 0.55 }).filter(
+    (p) => !visible.has(p.hit.code.data),
+  );
+  return hidden.map((p): Finding => {
+    const where = `qr:${CHANNEL_LETTERS[p.channel]}${p.bit}`;
+    const text = p.hit.code.data;
+    const flag = FLAG_RE.exec(text)?.[0];
+    if (flag) return { kind: 'flag', confidence: 'confirmed', title: flag, detail: where, flag };
+    const shown = text.length > 80 ? `${text.slice(0, 80)}…` : text;
+    return {
+      kind: 'stego-qr',
+      confidence: 'probable',
+      title: `QR code in ${CHANNEL_LETTERS[p.channel]} bit ${p.bit}: ${shown}`,
+      detail: where,
+    };
+  });
+}
+
 // ---------- entry point ----------
 
 export async function detectImage(bytes: Uint8Array, name?: string): Promise<Finding[]> {
@@ -389,7 +423,13 @@ export async function detectImage(bytes: Uint8Array, name?: string): Promise<Fin
   if (img.width * img.height > MAX_PIXELS || img.width < 2 || img.height < 1)
     return dedupe(findings);
 
-  findings.push(...lsbScan(img), ...pvdScan(img), ...pitScan(img), ...statisticFindings(img));
+  findings.push(
+    ...qrPlaneFindings(img),
+    ...lsbScan(img),
+    ...pvdScan(img),
+    ...pitScan(img),
+    ...statisticFindings(img),
+  );
   return dedupe(findings);
 }
 

@@ -426,3 +426,8 @@ function scanWithBudget(img: RgbaImage, maxCodes: number, depth: number, budget:
 export function scanQr(img: RgbaImage, maxCodes = 8): QrScan {
   return scanWithBudget(img, maxCodes, 0, { left: PIXEL_BUDGET });
 }
+
+/** One cheap pass (as is, with a quiet zone, binarized; both polarities): for bit planes. */
+export function scanQrQuick(img: RgbaImage, maxCodes = 2): QrScan {
+  return scanOnce(img, 'core', maxCodes, { left: PIXEL_BUDGET });
+}
