@@ -129,3 +129,18 @@ describe('what already worked keeps working', () => {
     expect(matchScore(convert, 'zzzz')).toBe(0);
   });
 });
+
+describe('intent searches from CTF writeups', () => {
+  it.each<[string, string]>([
+    ['lire un QR caché', 'qr'],
+    ['trouver un fichier caché dans une image', 'carve'],
+    ['encodage inconnu', 'letter-digit'],
+    ['clair connu zip', 'zipcrypto-crack'],
+  ])('%s finds %s first', (q, first) => {
+    expect(ids(q)[0]).toBe(first);
+  });
+
+  it("lire l'EXIF finds the metadata reader near the top", () => {
+    expect(ids("lire l'EXIF", 3)).toContain('metadata');
+  });
+});

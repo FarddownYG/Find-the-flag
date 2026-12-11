@@ -62,7 +62,7 @@ export function matchScore(tool: AnyTool, word: string): number {
 const STOP = new Set(
   (
     'je j veux voudrais aimerais cherche comment faire un une le la les l des de du d au aux ' +
-    'mon ma mes ce cette avec sans dans sur pour par et ou est en qui que quoi a ' +
+    'mon ma mes ce cette avec sans dans sur pour par et ou est en qui que quoi a lire trouver ' +
     'i want to how do the an of in on for with my this that is it and or from'
   ).split(' '),
 );
