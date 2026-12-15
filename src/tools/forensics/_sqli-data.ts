@@ -5,6 +5,8 @@
  * and the fetch/curl/sqlmap command builders live here, so they can be unit-tested without the UI.
  */
 
+import { shellQuote as shq } from './_request-forge';
+
 export type Dbms = 'mysql' | 'postgresql' | 'mssql' | 'sqlite' | 'oracle';
 export type Technique =
   'auth-bypass' | 'union' | 'boolean-blind' | 'time-blind' | 'error-based' | 'stacked';
@@ -373,11 +375,6 @@ function sqlmapTampers(waf: Waf): string {
   if (waf.urlEncode || waf.bfPrefix) t.push('charencode');
   if (waf.bfPrefix) t.push('unmagicquotes');
   return t.join(',');
-}
-
-/** Shell-quote a value for a single-quoted argument. */
-function shq(s: string): string {
-  return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
 // --------------------------------------------------------------------------- cheatsheet

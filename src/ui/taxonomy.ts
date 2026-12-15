@@ -343,7 +343,14 @@ export const SECTIONS: TaxSection[] = [
         id: 'web',
         name: 'Websites',
         keys: ['site', 'page', 'html', 'javascript', 'token', 'cookie'],
-        tools: ['web-source', 'jwt', 'xss-workshop', 'sqli-generator', 'php-audit'],
+        tools: [
+          'web-source',
+          'jwt',
+          'xss-workshop',
+          'sqli-generator',
+          'request-forge',
+          'php-audit',
+        ],
       },
       {
         id: 'code',
