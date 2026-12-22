@@ -8,10 +8,14 @@
  * two independent tests agree, and every weak hint is a 'candidate'. A clean image yields nothing
  * stronger than a candidate. Pure and deterministic: bytes in, findings out.
  */
-import { latin1Decode } from '../lib/bytes';
 import { chiSquare, channelSamples, rsAnalysis } from '../tools/stego/_steganalysis';
 import { type LsbParams, extractBits, parseChannels } from '../tools/stego/_lsb-core';
-import { classifyStream, FLAG_RE, type StreamHit } from '../tools/stego/_lsb-classify';
+import {
+  classifyStream,
+  findStreamFlag,
+  FLAG_RE,
+  type StreamHit,
+} from '../tools/stego/_lsb-classify';
 import {
   anomalyRows,
   rangeMask,
@@ -58,8 +62,7 @@ const ZONE_CHANNELS = ['rgb', 'r', 'g', 'b', 'bgr'];
 const ZONE_PLANES = [[0], [0, 1]];
 const MAX_ZONES = 4;
 
-const textOf = (b: Uint8Array): string => latin1Decode(b);
-const flagIn = (b: Uint8Array): string | undefined => FLAG_RE.exec(textOf(b))?.[0];
+const flagIn = (b: Uint8Array): string | undefined => findStreamFlag(b)?.flag;
 
 /** What a decoded stream is worth: a flag is proof, a file magic is strong, text is a hint. */
 function fromStream(method: string, stream: Uint8Array, hit: StreamHit | null): Finding | null {

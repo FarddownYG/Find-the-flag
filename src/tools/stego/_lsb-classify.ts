@@ -9,6 +9,26 @@ import { identify, type Signature } from '../../lib/signatures';
 /** Stricter than the shell's flag pattern: random noise must not look like prefix{...}. */
 export const FLAG_RE = /[A-Za-z][A-Za-z0-9_-]{2,24}\{[\x21-\x7a|~]{4,200}\}/;
 
+/** Inside the braces, from this length on, random bytes practically never match FLAG_RE. */
+const SOLID_BODY = 8;
+/** A flag this close to the start is where a message begins (after a length prefix at most). */
+const NEAR_START = 8;
+
+/**
+ * The first flag of a stream that is not a coincidence. A scan reads over a million bytes of low
+ * bits per image: in 1 noisy photo out of 130, something like "H3U{dRg@}" turns up in there. Deep
+ * in a stream, a short body therefore needs a known prefix (flag, CTF...).
+ */
+export function findStreamFlag(b: Uint8Array): { at: number; flag: string } | null {
+  for (const m of latin1Decode(b).matchAll(new RegExp(FLAG_RE, 'g'))) {
+    const body = m[0].length - m[0].indexOf('{') - 2;
+    if (m.index <= NEAR_START || body >= SOLID_BODY || /(?:flag|ctf|ftf)\{/i.test(m[0])) {
+      return { at: m.index, flag: m[0] };
+    }
+  }
+  return null;
+}
+
 export const isPrintable = (b: number): boolean =>
   (b >= 0x20 && b < 0x7f) || b === 9 || b === 10 || b === 13;
 
@@ -86,8 +106,9 @@ export function classifyStream(b: Uint8Array): StreamHit | null {
   if (min === max) return null; // a constant plane carries no message
 
   const run = printableRun(b);
-  const flagAt = latin1Decode(b).search(FLAG_RE);
-  if (flagAt >= 0) {
+  const found = findStreamFlag(b);
+  if (found) {
+    const flagAt = found.at;
     return { kind: 'flag', score: (flagAt === 0 ? 10000 : 0) + run, start: flagAt, flagAt };
   }
   const sig = strongSignature(b);
