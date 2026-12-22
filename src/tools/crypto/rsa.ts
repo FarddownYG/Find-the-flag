@@ -952,6 +952,11 @@ export default defineTool({
       /(?:^|[\s{,(])["']?(?:e|c|ct|p|q|d|phi)\d*["']?\s*[:=]\s*["']?(?:0x[0-9a-f]+|\d+)/im.test(
         text,
       );
+    // A textbook exercise: "n = 3233, e = 17, c = 2790". Too small to stand out alone.
+    const small = (names: string) =>
+      new RegExp(`(?:^|[\\s{,;(])(?:${names})\\s*[:=]\\s*\\d{1,11}(?!\\d)`, 'im').test(text);
+    if (!hasN && small('n') && small('e') && small('c|ct|d|p|q|phi'))
+      return { score: 0.7, reason: T('detect.params') };
     if (!hasN) return null;
     return hasOther
       ? { score: 0.9, reason: T('detect.params') }

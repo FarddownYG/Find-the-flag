@@ -73,6 +73,16 @@ describe('analyze: encoded tokens and ordinary texts', () => {
     ).toEqual(['confirmed flag{pwsh_16}']);
   });
 
+  it('reads a UTF-16 text file', async () => {
+    // Python: 'flag{wide}'.encode('utf-16') (little endian, with its byte order mark).
+    const file = Uint8Array.from([
+      0xff,
+      0xfe,
+      ...[...'flag{wide}'].flatMap((c) => [c.charCodeAt(0), 0]),
+    ]);
+    expect((await analyze(file)).findings[0]).toMatchObject({ flag: 'flag{wide}' });
+  });
+
   it('claims nothing about prose, foreign languages, SQL or a hexdump', async () => {
     for (const text of [
       'Старый дом стоял на краю деревни, и никто не помнил, кто его построил. Зимой в трубе выл ветер, а весной под крышей селились ласточки.',

@@ -10,7 +10,7 @@
  * Pure and deterministic: bytes in, result out, no clock and no randomness. Language-free: findings
  * carry stable codes (`kind`, `confidence`); the UI turns them into words.
  */
-import { printableRatio } from '../lib/bytes';
+import { printableRatio, utf8Decode, utf8Encode } from '../lib/bytes';
 import { identify } from '../lib/signatures';
 import { type CoveredRange, scanAnomalies } from '../tools/forensics/_anomaly';
 import { extract, flatten, type Node } from '../tools/forensics/_extract';
@@ -178,7 +178,18 @@ function dedupe(findings: Finding[]): Finding[] {
   return [...best.values()];
 }
 
+/** A UTF-16 text file (Windows, PowerShell's ">") as UTF-8, or null: its byte order mark says so. */
+function utf16Text(bytes: Uint8Array): Uint8Array | null {
+  const le = bytes[0] === 0xff && bytes[1] === 0xfe;
+  if (bytes.length < 4 || bytes.length % 2 || !(le || (bytes[0] === 0xfe && bytes[1] === 0xff)))
+    return null;
+  const text = utf8Encode(new TextDecoder(le ? 'utf-16le' : 'utf-16be').decode(bytes));
+  return analyse(text).textLike && !utf8Decode(text).includes('\ufffd') ? text : null;
+}
+
 export async function analyze(bytes: Uint8Array, name?: string): Promise<AnalysisResult> {
+  // Read as bytes, a UTF-16 text is half zeros: nothing below would recognise a word of it.
+  bytes = utf16Text(bytes) ?? bytes;
   const findings: Finding[] = [];
   const checklist: string[] = [];
 

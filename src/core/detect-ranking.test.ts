@@ -40,6 +40,22 @@ describe('suggestions on the home page', () => {
     );
   });
 
+  it('recognises a textbook RSA exercise, not any three variables', () => {
+    expect(ids('n = 3233\ne = 17\nc = 2790')[0]).toBe('rsa');
+    expect(ids('n = 10\nfor i in range(n): print(i)')).not.toContain('rsa');
+  });
+
+  it('does not take a UTF-16 text file for an MP3', () => {
+    // 'hello world'.encode('utf-16') in Python
+    const bytes = Uint8Array.from([
+      0xff,
+      0xfe,
+      ...[...'hello world'].flatMap((c) => [c.charCodeAt(0), 0]),
+    ]);
+    const found = TOOLS.filter((t) => t.detect?.({ text: null, bytes })).map((t) => t.id);
+    expect(found).not.toContain('audio-stego');
+  });
+
   it('sends a shadow line to its cracker', () => {
     // openssl passwd -6 -salt qwerty12 toor
     expect(

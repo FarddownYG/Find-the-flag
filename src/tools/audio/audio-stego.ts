@@ -707,6 +707,8 @@ export default defineTool({
     },
   ],
   detect({ bytes }) {
+    // FF FE is the byte order mark of a UTF-16 text; as MPEG audio it would be Layer I.
+    if (bytes[0] === 0xff && bytes[1] === 0xfe) return null;
     const found = kindOf(bytes.subarray(0, 1 << 20));
     if (!found) return null;
     if (found.kind === 'wav' || found.kind === 'aiff') {
