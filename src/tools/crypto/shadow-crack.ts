@@ -36,7 +36,7 @@ const SCHEMES: Record<string, Scheme> = {
   '2b': { name: 'bcrypt', hc: '3200', john: 'bcrypt', crackable: false },
   '2y': { name: 'bcrypt', hc: '3200', john: 'bcrypt', crackable: false },
   y: { name: 'yescrypt', hc: null, john: 'yescrypt', crackable: false },
-  '7': { name: 'scrypt', hc: '8900', john: 'scrypt', crackable: false },
+  '7': { name: 'scrypt', hc: null, john: 'scrypt', crackable: false },
 };
 
 interface Entry {
@@ -58,6 +58,8 @@ function parse(text: string): Entry[] {
       user = f[0] ?? '';
       hash = f[1] ?? '';
     }
+    // A leading "!" (passwd -l) locks the account; the hash behind it is intact.
+    hash = hash.replace(/^!+/, '');
     if (!hash.startsWith('$')) continue;
     const m = /^\$(apr1|2[aby]|[15672y])\$/.exec(hash);
     out.push({ user, hash, scheme: m ? (SCHEMES[m[1]!] ?? null) : null });
@@ -81,9 +83,13 @@ const onProgress = pageCaller()
       })
   : undefined;
 
-const command = (s: Scheme): string =>
+/** hash.txt keeps the `user:` prefix (John wants it); hashcat only skips it when told to. */
+const hashcat = (s: Scheme, users: boolean): string =>
+  `hashcat -m ${s.hc}${users ? ' --username' : ''} hash.txt rockyou.txt`;
+
+const command = (s: Scheme, users: boolean): string =>
   s.hc
-    ? `hashcat -m ${s.hc} hash.txt rockyou.txt\njohn --format=${s.john} hash.txt --wordlist=rockyou.txt`
+    ? `${hashcat(s, users)}\njohn --format=${s.john} hash.txt --wordlist=rockyou.txt`
     : `john --format=${s.john} hash.txt --wordlist=rockyou.txt`;
 
 export default defineTool({
@@ -134,6 +140,7 @@ export default defineTool({
     const entries = parse(text);
     if (entries.length === 0) throw new ToolError(T('error.none'));
 
+    const users = entries.some((e) => e.user !== '');
     const out: Output[] = [];
     out.push({
       type: 'table',
@@ -153,7 +160,7 @@ export default defineTool({
         out.push({
           type: 'text',
           label: `${e.user || e.scheme.name}`,
-          value: `${command(e.scheme)}`,
+          value: command(e.scheme, users),
         });
     }
 
@@ -225,11 +232,7 @@ export default defineTool({
           body: `${T('wu.crackBody')}\n\n${codeBlock(
             'sh',
             [
-              ...new Set(
-                entries
-                  .filter((e) => e.scheme?.hc)
-                  .map((e) => `hashcat -m ${e.scheme!.hc} hash.txt rockyou.txt`),
-              ),
+              ...new Set(entries.filter((e) => e.scheme?.hc).map((e) => hashcat(e.scheme!, users))),
             ].join('\n'),
           )}`,
         },

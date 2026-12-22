@@ -27,6 +27,21 @@ describe('shadow-crack tool', () => {
     expect(r).toContain('Welcome1!');
   });
 
+  it('tells hashcat to skip the user names it writes in hash.txt', async () => {
+    const hash = '$5$ctfsalt2$SQXQP/itz70Zy/TOoVozrYBMlkuENNR97kZqbuI5Cj4';
+    expect(await run(`bob:${hash}`)).toContain('hashcat -m 7400 --username hash.txt');
+    expect(await run(hash)).toContain('hashcat -m 7400 hash.txt');
+  });
+
+  it('reads the hash of a locked account ("!" in front)', async () => {
+    const text = 'bob:!$5$ctfsalt2$SQXQP/itz70Zy/TOoVozrYBMlkuENNR97kZqbuI5Cj4:19000:0:99999:7:::';
+    expect(await run(text, { crack: true, wordlist: null })).toContain('Password: Welcome1!');
+  });
+
+  it('does not offer hashcat 8900 for crypt $7$ (that mode wants SCRYPT:N:r:p:salt:hash)', async () => {
+    expect(await run('u:$7$CU..../....salt$' + 'a'.repeat(43))).not.toContain('8900');
+  });
+
   it('rejects input with no crypt hash', async () => {
     await expect(tool.run('nothing here', NO)).rejects.toThrow();
   });
