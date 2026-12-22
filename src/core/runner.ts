@@ -119,11 +119,9 @@ export class Runner {
       };
       worker.onerror = (ev) => {
         ev.preventDefault();
-        if (this.worker === worker) {
-          this.worker = null;
-          this.held = null;
-        }
+        // Before the worker is dropped: fail() only settles the run of the worker in place.
         fail(new Error(ev.message || 'The tool crashed.'));
+        this.drop(worker);
       };
 
       if (!isAudioFile(input)) post({ ...base, input: toWire(input) });
@@ -158,7 +156,19 @@ export class Runner {
    * compile while the person is still reading or typing, not after they press Run.
    */
   warm(): void {
-    if (!this.pending) this.worker ??= this.spawn();
+    if (this.pending || this.worker) return;
+    const worker = this.spawn();
+    this.worker = worker;
+    // Its code can fail to load before the first run: that run must not wait on a dead worker.
+    if (worker) worker.onerror = () => this.drop(worker);
+  }
+
+  /** A worker that failed is stopped (it may still be computing) and never reused. */
+  private drop(worker: WorkerLike): void {
+    worker.terminate();
+    if (this.worker !== worker) return;
+    this.worker = null;
+    this.held = null;
   }
 
   /** Stop the run in progress (its promise rejects with CancelledError) and drop the worker. */

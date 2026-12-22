@@ -144,6 +144,28 @@ describe('runner: audio decoded once and kept in the worker', () => {
     ]);
   });
 
+  it('recovers from a crash: the run fails, the worker is stopped, the next run works', async () => {
+    const { runner, workers } = setup();
+    const crash = (w: TestWorker, message: string) =>
+      w.onerror?.({ message, preventDefault() {} } as ErrorEvent);
+    const run = () => runner.run('hex', { bytes: new Uint8Array([102]) }, { mode: 'encode' });
+
+    const failed = run();
+    crash(workers[0]!, 'boom');
+    await expect(failed).rejects.toThrow('boom');
+    expect(workers[0]!.terminated).toBe(true);
+    await expect(run()).resolves.toBeTruthy();
+
+    // A worker warmed ahead of time whose script fails to load is replaced, not waited on.
+    const second = setup();
+    second.runner.warm();
+    crash(second.workers[0]!, '');
+    await expect(
+      second.runner.run('hex', { bytes: new Uint8Array([102]) }, { mode: 'encode' }),
+    ).resolves.toBeTruthy();
+    expect(second.workers).toHaveLength(2);
+  });
+
   it('frees the kept input when the page releases it', async () => {
     const { runner, log } = setup();
     const file = audioFile(wavFile(8000, 1), 'a.wav');
