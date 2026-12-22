@@ -21,7 +21,8 @@ export function xorBytes(data: Uint8Array, key: ArrayLike<number>): Uint8Array {
 
 /** Key text -> bytes. Formats: plain text (UTF-8), hex, or a list of decimal byte values. */
 export function parseKey(key: string, format: 'text' | 'hex' | 'decimal'): Uint8Array {
-  if (!key.trim()) throw new ToolError(T('error.noKey'));
+  // A key of spaces is a real key when it is text (0x20 swaps the case of letters).
+  if (format === 'text' ? key === '' : !key.trim()) throw new ToolError(T('error.noKey'));
   if (format === 'text') return utf8Encode(key);
   if (format === 'hex') {
     const bytes = fromHex(key);

@@ -38,6 +38,11 @@ const bytesOf = (blocks: ToolResult): Uint8Array => {
 };
 
 describe('xor key mode', () => {
+  it('accepts a space as a text key', () => {
+    // 'FLAG' ^ 0x20 = 'flag'
+    expect(utf8Decode(bytesOf(run(utf8Encode('FLAG'), { mode: 'key', key: ' ' })))).toBe('flag');
+  });
+
   it('xors with a repeating text key and is its own inverse', () => {
     const plain = utf8Encode('flag{xor_is_symmetric}');
     const enc = xorBytes(plain, utf8Encode('key'));
