@@ -140,3 +140,14 @@ describe('html entities tool', () => {
     expect(html.detect!(sample('&bogus;'))).toBeNull();
   });
 });
+
+describe('html entities: numeric references as a browser reads them', () => {
+  it('maps 128-159 through Windows-1252', () => {
+    // Python: html.unescape('&#128;&#x93;x&#148;&#150;&#159;')
+    expect(htmlDecode('&#128;&#x93;x&#148;&#150;&#159;')).toBe('€“x”–Ÿ');
+  });
+
+  it('turns a lone surrogate into U+FFFD', () => {
+    expect(htmlDecode('&#xD800;')).toBe('�');
+  });
+});

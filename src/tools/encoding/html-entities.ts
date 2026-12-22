@@ -74,6 +74,19 @@ export const HTML_ENTITY_NAMES: ReadonlyMap<string, number> = new Map([
   ...HTML5_ASCII,
 ]);
 
+/** What HTML makes of &#128; … &#159;: the Windows-1252 characters (0 = left as it is). */
+const CP1252 = [
+  0x20ac, 0, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152,
+  0, 0x017d, 0, 0, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161,
+  0x203a, 0x0153, 0, 0x017e, 0x0178,
+];
+
+/** The character a numeric reference stands for, as a browser reads it. */
+function numericCode(n: number): number {
+  if (n >= 0xd800 && n <= 0xdfff) return 0xfffd;
+  return CP1252[n - 0x80] || n;
+}
+
 const ENTITY = /&(?:#([0-9]+)|#[xX]([0-9a-fA-F]+)|([A-Za-z][A-Za-z0-9]*));?/g;
 const MAX_CODE_POINT = 0x10ffff;
 
@@ -97,8 +110,8 @@ export function htmlDecodeDetailed(input: string): HtmlDecoded {
     ENTITY,
     (match, dec?: string, hex?: string, name?: string, offset?: number) => {
       let code: number | undefined;
-      if (dec !== undefined) code = parseInt(dec, 10);
-      else if (hex !== undefined) code = parseInt(hex, 16);
+      if (dec !== undefined) code = numericCode(parseInt(dec, 10));
+      else if (hex !== undefined) code = numericCode(parseInt(hex, 16));
       else if (name !== undefined) {
         const known = HTML_ENTITY_NAMES.get(name);
         const semicolon = match.endsWith(';');
