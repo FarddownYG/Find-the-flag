@@ -165,7 +165,7 @@ export const DECODERS: Step[] = [
         : null,
   },
   onText('base64', (t) => {
-    const s = stripNl(t);
+    const s = stripNl(t).replace(/^data:[^,]*;base64,/i, '');
     if (!RE_B64.test(s)) return null;
     const n = s.replace(/=+$/, '').length;
     if (n % 4 === 1 || (n < 8 && !s.includes('='))) return null;

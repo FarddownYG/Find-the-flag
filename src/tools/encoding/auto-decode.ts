@@ -56,6 +56,8 @@ function scoreOf(
 /** Reversed Base64 starts with its padding: the one case where "reverse" is kept on faith. */
 const looksLikeReversedBase64 = (t: string) => /^={1,2}[A-Za-z0-9+/_-]{6,}$/.test(t);
 
+const BASE64 = DECODERS.find((d) => d.name === 'base64')!;
+
 const COMMON_WORDS = new Set(
   (
     'the be to of and a in that have it for not on with he as you do at this but his by from they we ' +
@@ -191,6 +193,14 @@ export function autoDecode(bytes: Uint8Array, opts: AutoDecodeOptions = {}): Aut
       if (work > WORK_BUDGET || all.length > MAX_CANDIDATES) break;
       work += node.bytes.length * (DECODERS.length + TRANSFORMS.length);
       const ctx = buildCtx(node.bytes);
+      // ROT13 or reversal applied over Base64 reads no better by itself: keep it when the
+      // Base64 underneath then shows a flag.
+      const unlocks = (out: Uint8Array): boolean => {
+        const under = attempt(BASE64, buildCtx(out));
+        if (under === null || node.flag) return false;
+        const info = analyse(under);
+        return info.textLike && GENERIC_FLAG.test(info.text!.slice(0, FLAG_SCAN));
+      };
       const accept = (step: Step, requireGain: boolean) => {
         const out = attempt(step, ctx);
         if (!out) return;
@@ -198,7 +208,7 @@ export function autoDecode(bytes: Uint8Array, opts: AutoDecodeOptions = {}): Aut
         if (seen.has(k)) return;
         const child = make(out, [...node.recipe, step.name]);
         const faith = step.name === 'reverse' && looksLikeReversedBase64(ctx.t);
-        if (requireGain && !faith && !transformHelps(node, child)) return;
+        if (requireGain && !faith && !transformHelps(node, child) && !unlocks(out)) return;
         seen.add(k);
         next.push(child);
       };

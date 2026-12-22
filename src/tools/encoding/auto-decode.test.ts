@@ -629,3 +629,18 @@ describe('auto-decode tool', () => {
     expect(run(input).some((o) => o.type === 'text')).toBe(false);
   });
 });
+
+describe('auto-decode: a letter trick over Base64', () => {
+  // Built in Python: s = base64.b64encode(b'FTF{layered_secret_message}').decode()
+  const run = (text: string) => autoDecode(new TextEncoder().encode(text)).best;
+  const flag = 'FTF{layered_secret_message}';
+  it('finds ROT13 over Base64 (codecs.encode(s, "rot13"))', () => {
+    expect(run('EyETr2kurJIlMJEsp2IwpzI0K21yp3AuM2I9').text).toBe(flag);
+  });
+  it('finds reversed Base64 without padding (s[::-1])', () => {
+    expect(run('9V2ZhN3cl12X0VmcjV2cfRWZyVWehx2eGRlR').text).toBe(flag);
+  });
+  it('reads a data: URI', () => {
+    expect(run('data:text/plain;base64,RlRGe2xheWVyZWRfc2VjcmV0X21lc3NhZ2V9').text).toBe(flag);
+  });
+});
