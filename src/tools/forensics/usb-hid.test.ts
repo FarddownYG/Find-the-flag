@@ -13,7 +13,7 @@ const sample = (name: string) =>
 type Opts = Partial<{
   layout: 'us' | 'fr';
   device: 'auto' | 'keyboard' | 'mouse';
-  mouse: 'auto' | 'b8' | 'id-b8' | 'b16' | 'b-pad-16';
+  mouse: 'auto' | 'b8' | 'id-b8' | 'b16' | 'b-pad-16' | 'id-b16';
   button: number;
 }>;
 const run = async (bytes: Uint8Array, o: Opts = {}): Promise<Output[]> =>

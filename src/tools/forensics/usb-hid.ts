@@ -72,11 +72,12 @@ export default defineTool({
     mouse: select(
       'Mouse report layout',
       [
-        { value: 'auto', label: 'Auto (smoothest path)' },
+        { value: 'auto', label: 'Auto (read from the bytes)' },
         { value: 'b8', label: 'buttons, X 8-bit, Y 8-bit' },
         { value: 'id-b8', label: 'report ID, buttons, X 8-bit, Y 8-bit' },
         { value: 'b16', label: 'buttons, X 16-bit, Y 16-bit' },
         { value: 'b-pad-16', label: 'buttons, 0, X 16-bit, Y 16-bit' },
+        { value: 'id-b16', label: 'report ID, buttons, X 16-bit, Y 16-bit' },
       ],
       'auto',
     ),

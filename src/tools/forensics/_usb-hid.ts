@@ -337,7 +337,7 @@ export function decodeKeyboard(reports: Report[], offset: number, layout: Layout
 
 // ---------- mouse ----------
 
-export type MouseFormat = 'auto' | 'b8' | 'id-b8' | 'b16' | 'b-pad-16';
+export type MouseFormat = 'auto' | 'b8' | 'id-b8' | 'b16' | 'b-pad-16' | 'id-b16';
 
 const s8 = (v: number) => (v << 24) >> 24;
 const s16 = (b: Uint8Array, o: number) => (le16(b, o) << 16) >> 16;
@@ -349,7 +349,7 @@ interface Move {
 }
 
 function movesAs(rs: Report[], f: Exclude<MouseFormat, 'auto'>): Move[] | null {
-  const need = { b8: 3, 'id-b8': 4, b16: 5, 'b-pad-16': 6 }[f];
+  const need = { b8: 3, 'id-b8': 4, b16: 5, 'b-pad-16': 6, 'id-b16': 6 }[f];
   const out: Move[] = [];
   for (const r of rs) {
     const d = r.data;
@@ -357,29 +357,43 @@ function movesAs(rs: Report[], f: Exclude<MouseFormat, 'auto'>): Move[] | null {
     if (f === 'b8') out.push({ buttons: d[0]!, dx: s8(d[1]!), dy: s8(d[2]!) });
     else if (f === 'id-b8') out.push({ buttons: d[1]!, dx: s8(d[2]!), dy: s8(d[3]!) });
     else if (f === 'b16') out.push({ buttons: d[0]!, dx: s16(d, 1), dy: s16(d, 3) });
-    else out.push({ buttons: d[0]!, dx: s16(d, 2), dy: s16(d, 4) });
+    else out.push({ buttons: d[f === 'id-b16' ? 1 : 0]!, dx: s16(d, 2), dy: s16(d, 4) });
   }
   return out;
 }
 
-/** Pick the layout whose motion is the smoothest (a wrong layout reads high bytes as big jumps). */
+/** At least `share` of the reports pass. */
+const most = (rs: Report[], share: number, ok: (d: Uint8Array) => boolean): boolean =>
+  rs.filter((r) => ok(r.data)).length >= rs.length * share;
+
+/**
+ * Read the layout off the bytes. A 16-bit field with an everyday move has a high byte that only
+ * repeats the sign of the low one (00 or ff); two 8-bit fields side by side do not look like that.
+ * A report ID is the same non-zero byte everywhere, followed by a small button mask.
+ */
+function guessLayout(rs: Report[]): Exclude<MouseFormat, 'auto'> {
+  const len = rs[0]!.data.length;
+  const first = rs[0]!.data[0]!;
+  const word = (o: number) =>
+    most(rs, 0.85, (d) => d[o + 1] === (d[o]! & 0x80 ? 0xff : 0) || (d[o] === 0 && d[o + 1] === 0));
+  const words = (x: number) => len >= x + 4 && word(x) && word(x + 2);
+  const hasId =
+    len >= 4 &&
+    first !== 0 &&
+    most(rs, 1, (d) => d[0] === first) &&
+    most(rs, 0.95, (d) => d[1]! <= 7);
+  if (hasId) return words(2) ? 'id-b16' : 'id-b8';
+  if (words(2) && most(rs, 1, (d) => d[1] === 0)) return 'b-pad-16';
+  return words(1) ? 'b16' : 'b8';
+}
+
+/** The moves of a mouse, with the layout asked for or the one the bytes show. */
 export function mouseMoves(
   rs: Report[],
   format: MouseFormat,
 ): { moves: Move[]; format: Exclude<MouseFormat, 'auto'> } {
-  const forms: Exclude<MouseFormat, 'auto'>[] =
-    format === 'auto' ? ['b8', 'id-b8', 'b16', 'b-pad-16'] : [format];
-  let best: { moves: Move[]; format: Exclude<MouseFormat, 'auto'>; cost: number } | null = null;
-  for (const f of forms) {
-    const m = movesAs(rs, f);
-    if (!m || !m.length) continue;
-    const buttonsOk = m.filter((x) => x.buttons <= 7).length / m.length;
-    let cost = 0;
-    for (const x of m) cost += Math.abs(x.dx) + Math.abs(x.dy);
-    cost = cost / m.length + (buttonsOk < 0.95 ? 1e6 : 0);
-    if (!best || cost < best.cost) best = { moves: m, format: f, cost };
-  }
-  return best ? { moves: best.moves, format: best.format } : { moves: [], format: 'b8' };
+  const f = format === 'auto' ? (rs.length ? guessLayout(rs) : 'b8') : format;
+  return { moves: movesAs(rs, f) ?? [], format: f };
 }
 
 export interface Drawing {

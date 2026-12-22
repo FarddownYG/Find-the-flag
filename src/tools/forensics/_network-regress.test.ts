@@ -7,6 +7,7 @@ import { extractNtlm } from './_ntlm';
 import { analyze } from './_pcap-analyze';
 import { findFlagHits } from './_pcap-extract';
 import { extractWpa } from './_wpa';
+import { mouseMoves } from './_usb-hid';
 import kerberosTool from './kerberos-extract';
 
 // Regressions found by running the network tools against tools FTF did not write (scapy, impacket,
@@ -328,5 +329,35 @@ describe('WPA handshakes', () => {
     const r = extractWpa(pcap(105, [beacon, frame(true, eapol(0x88, an, 1))]));
     expect(r.lines).toEqual([]);
     expect(r.problems.map((p) => p.text)).toEqual(['notPsk']);
+  });
+});
+
+describe('USB mouse report layouts', () => {
+  // The same path in the usual report layouts (HID 1.11 boot mouse, then real devices with a
+  // report ID and/or 16-bit axes): Auto must read the same moves every time.
+  const s8 = (v: number) => [v & 255];
+  const s16 = (v: number) => [v & 255, (v >> 8) & 255];
+  const path = Array.from({ length: 200 }, (_, i) => ({
+    buttons: Math.floor(i / 50) % 2,
+    dx: Math.round(6 * Math.cos(i / 20)),
+    dy: Math.round(6 * Math.sin(i / 20)),
+  }));
+  it.each([
+    ['b8', (b: number, x: number, y: number) => [b, ...s8(x), ...s8(y), 0]],
+    ['id-b8', (b: number, x: number, y: number) => [1, b, ...s8(x), ...s8(y), 0]],
+    ['b16', (b: number, x: number, y: number) => [b, ...s16(x), ...s16(y), 0]],
+    ['b-pad-16', (b: number, x: number, y: number) => [b, 0, ...s16(x), ...s16(y), 0, 0]],
+    ['id-b16', (b: number, x: number, y: number) => [2, b, ...s16(x), ...s16(y), 0]],
+  ] as const)('%s', (format, enc) => {
+    const reports = path.map((p, no) => ({
+      no,
+      source: 'lines',
+      data: Uint8Array.from(enc(p.buttons, p.dx, p.dy)),
+    }));
+    const r = mouseMoves(reports, 'auto');
+    expect(r.format).toBe(format);
+    expect(r.moves.map((m) => m.dx + 0)).toEqual(path.map((p) => p.dx + 0));
+    expect(r.moves.map((m) => m.dy + 0)).toEqual(path.map((p) => p.dy + 0));
+    expect(r.moves.map((m) => m.buttons)).toEqual(path.map((p) => p.buttons));
   });
 });
