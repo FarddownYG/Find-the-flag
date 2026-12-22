@@ -4530,6 +4530,7 @@
   "tool.hexdump.detect.dump": "Похоже на листинг xxd / hexdump",
   "tool.hexdump.error.empty": "Нечего выводить: перетащите файл или вставьте текст.",
   "tool.hexdump.error.emptyRange": "Выбранный диапазон пуст.",
+  "tool.hexdump.error.gap": "Строка {line} переходит к смещению {offset}: получилось бы больше {size} нулей. Проверьте это смещение или вставьте только нужную часть.",
   "tool.hexdump.error.negativeLength": "Длина не может быть отрицательной.",
   "tool.hexdump.error.noDump": "Вставьте hex-дамп (xxd, hexdump -C, od) или просто hex.",
   "tool.hexdump.error.noHex": "В строке {line} после смещения нет корректных байтов hex: «{text}».",

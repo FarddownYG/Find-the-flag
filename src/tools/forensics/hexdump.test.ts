@@ -240,3 +240,30 @@ describe('hexdump: round trips', () => {
     expect(hexdump.detect?.({ text: null, bytes: noise(100, 1) })).toBeNull();
   });
 });
+
+describe('hexdump: dumps from other programs', () => {
+  const back = (dump: string) => latin1Decode(parseHexDump(dump).bytes);
+
+  it('reads Wireshark "Copy as hex dump", whose text column can look like hex', () => {
+    const dump =
+      '0000   46 54 46 7b 77 69 72 65 73 68 61 72 6b 5f 64 75   FTF{wireshark_du\n' +
+      '0010   6d 70 7d 20 61 62 20 63 64                        mp} ab cd\n';
+    expect(back(dump)).toBe('FTF{wireshark_dump} ab cd');
+  });
+
+  it('reads bare od output (octal words)', () => {
+    // printf 'FTF{od_octal}' | od
+    const dump = '0000000 052106 075506 062157 067537 072143 066141 000175\n0000015\n';
+    expect(back(dump).replace(/\0$/, '')).toBe('FTF{od_octal}');
+  });
+
+  it('reads xxd -b as bits, and keeps xxd -g4 as hex', () => {
+    expect(back('00000000: 01000110 01010100 01000110  FTF')).toBe('FTF');
+    expect(parseHexDump('00000000: 01000110 01010100  ........').bytes).toHaveLength(8);
+  });
+
+  it('refuses an offset that would fill gigabytes with zeros', () => {
+    const dump = '00000000: 6162 6364  abcd\nffffffffff: 6566  ef';
+    expect(() => parseHexDump(dump)).toThrow(ToolError);
+  });
+});

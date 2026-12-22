@@ -4310,6 +4310,7 @@
   "tool.hexdump.detect.dump": "Ressemble à un listing xxd / hexdump",
   "tool.hexdump.error.empty": "Rien à dumper : dépose un fichier ou colle du texte.",
   "tool.hexdump.error.emptyRange": "La plage choisie est vide.",
+  "tool.hexdump.error.gap": "La ligne {line} saute à l’offset {offset} : cela ferait plus de {size} de zéros. Vérifiez cet offset, ou collez seulement la partie utile.",
   "tool.hexdump.error.negativeLength": "La longueur ne peut pas être négative.",
   "tool.hexdump.error.noDump": "Colle un hex dump (xxd, hexdump -C, od) ou du hex brut.",
   "tool.hexdump.error.noHex": "La ligne {line} n’a pas d’octets hex valides après l’offset : « {text} ».",

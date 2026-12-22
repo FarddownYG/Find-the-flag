@@ -4310,6 +4310,7 @@
   "tool.hexdump.detect.dump": "Looks like an xxd / hexdump listing",
   "tool.hexdump.error.empty": "Nothing to dump: drop a file or paste some text.",
   "tool.hexdump.error.emptyRange": "The selected range is empty.",
+  "tool.hexdump.error.gap": "Line {line} jumps to offset {offset}: that would mean more than {size} of zeros. Check that offset, or paste the part you need on its own.",
   "tool.hexdump.error.negativeLength": "Length cannot be negative.",
   "tool.hexdump.error.noDump": "Paste a hex dump (xxd, hexdump -C, od) or plain hex.",
   "tool.hexdump.error.noHex": "Line {line} has no valid hex bytes after the offset: \"{text}\".",

@@ -9,6 +9,8 @@ const T = toolT('hexdump');
 
 /** The text dump is capped; the `bytes` block next to it always holds the whole selection. */
 const MAX_DUMP_BYTES = 1 << 18;
+/** Reverse mode fills skipped offsets: a stray offset must not ask for gigabytes of zeros. */
+const MAX_REBUILT = 256 << 20;
 
 // ---------- number parsing ----------
 
@@ -101,11 +103,20 @@ export interface ParsedDump {
 const RE_XXD = /^([0-9a-f]{4,16}):[ \t]?(.*)$/i;
 const RE_OFFSET_BYTES = /^([0-9a-f]{6,16})[ \t]+([0-9a-f]{2})(?=[ \t]|$)(.*)$/i;
 const RE_WORDS = /^([0-9a-f]{7})((?:[ \t]+[0-9a-f]{4})+)[ \t]*$/i;
+/** Wireshark's "Copy as hex dump": a 4-digit offset, then the bytes behind a wide gap. */
+const RE_WIRESHARK =
+  /^([0-9a-f]{4})[ \t]{2,}((?:[0-9a-f]{2} {1,2}){0,15}[0-9a-f]{2})(?: {3}|[ \t]*$)/i;
+/** Bare `od`: a 7-digit octal offset and 16-bit little-endian words of 6 octal digits. */
+const RE_OCTAL_WORDS = /^([0-7]{7})((?:[ \t]+[01][0-7]{5})+)[ \t]*$/;
 const RE_OFFSET_ONLY = /^[0-9a-f]{6,16}$/i;
 
-function lineKind(line: string): 'xxd' | 'bytes' | 'words' | null {
+type DumpKind = 'xxd' | 'bytes' | 'words' | 'octal';
+
+function lineKind(line: string): DumpKind | null {
   if (RE_XXD.test(line)) return 'xxd';
   if (RE_WORDS.test(line)) return 'words';
+  if (RE_OCTAL_WORDS.test(line)) return 'octal';
+  if (RE_WIRESHARK.test(line)) return 'bytes';
   if (RE_OFFSET_BYTES.test(line)) return 'bytes';
   return null;
 }
@@ -113,7 +124,7 @@ function lineKind(line: string): 'xxd' | 'bytes' | 'words' | null {
 /** Bytes of one dump line, with the offset printed on it (null when the line has none). */
 function parseLine(
   line: string,
-  kind: 'xxd' | 'bytes' | 'words',
+  kind: DumpKind,
   lineNo: number,
 ): { offset: string; data: Uint8Array } {
   if (kind === 'xxd') {
@@ -121,10 +132,28 @@ function parseLine(
     if (!m) throw new ToolError(T('error.notXxd', { line: lineNo, text: line.slice(0, 60) }));
     // Hex groups end at the first run of two spaces; the ASCII column follows it.
     const hexPart = m[2]!.split(/ {2,}|\t/)[0]!.replace(/ /g, '');
+    const bits = /^((?:[01]{8} )*[01]{8})(?: {2,}(.*))?$/.exec(m[2]!);
+    if (bits) {
+      // xxd -b prints bits. 01100110 could also be four hex bytes (xxd -g4): the ASCII column
+      // has one character per byte and settles it.
+      const groups = bits[1]!.split(' ');
+      if (bits[2]?.length === groups.length) {
+        return { offset: m[1]!, data: Uint8Array.from(groups, (g) => parseInt(g, 2)) };
+      }
+    }
     if (!/^(?:[0-9a-f]{2})*$/i.test(hexPart)) {
       throw new ToolError(T('error.noHex', { line: lineNo, text: line.slice(0, 60) }));
     }
     return { offset: m[1]!, data: fromHex(hexPart) };
+  }
+  if (kind === 'octal') {
+    const m = RE_OCTAL_WORDS.exec(line);
+    if (!m) throw new ToolError(T('error.notHexdump', { line: lineNo, text: line.slice(0, 60) }));
+    const words = m[2]!
+      .trim()
+      .split(/\s+/)
+      .map((w) => parseInt(w, 8));
+    return { offset: m[1]!, data: Uint8Array.from(words.flatMap((w) => [w & 0xff, w >> 8])) };
   }
   if (kind === 'words') {
     const m = RE_WORDS.exec(line);
@@ -135,6 +164,8 @@ function parseLine(
       out.push(parseInt(w.slice(2), 16), parseInt(w.slice(0, 2), 16));
     return { offset: m[1]!, data: Uint8Array.from(out) };
   }
+  const shark = RE_WIRESHARK.exec(line);
+  if (shark) return { offset: shark[1]!, data: fromHex(shark[2]!) };
   const m = RE_OFFSET_BYTES.exec(line);
   if (!m) throw new ToolError(T('error.notHexdump', { line: lineNo, text: line.slice(0, 60) }));
   const out: number[] = [];
@@ -175,7 +206,7 @@ export function parseHexDump(input: string): ParsedDump {
 
   // Offsets of od/hexdump may be octal; decide from the first two lines.
   const first = parseLine(lines[0]!, kind, 1);
-  let radix = 16;
+  let radix = kind === 'octal' ? 8 : 16;
   const secondText = lines.slice(1).find((l) => l.trim() !== '*');
   if (secondText && lineKind(secondText) === kind && /^[0-7]+$/.test(first.offset)) {
     const second = parseLine(secondText, kind, 2);
@@ -189,7 +220,8 @@ export function parseHexDump(input: string): ParsedDump {
 
   const chunks: Uint8Array[] = [];
   let filled = 0;
-  let expected = parseInt(first.offset, radix);
+  const start = parseInt(first.offset, radix);
+  let expected = start;
   let previous: Uint8Array | null = null;
   let squeeze = false;
   numbered.forEach(({ text: line, no }) => {
@@ -200,7 +232,7 @@ export function parseHexDump(input: string): ParsedDump {
     }
     if (RE_OFFSET_ONLY.test(text) && lineKind(text) === null) {
       // Final line of hexdump -C / od: just the total length. It also ends a squeezed run.
-      const end = parseInt(text, radix);
+      const end = Math.min(parseInt(text, radix), start + MAX_REBUILT);
       if (squeeze && previous && end > expected) {
         fill(chunks, previous, end - expected);
         expected = end;
@@ -210,6 +242,11 @@ export function parseHexDump(input: string): ParsedDump {
     }
     const parsed = parseLine(text, lineKind(text) ?? kind, no);
     const offset = parseInt(parsed.offset, radix);
+    if (offset - start > MAX_REBUILT) {
+      throw new ToolError(
+        T('error.gap', { line: no, offset: parsed.offset, size: formatSize(MAX_REBUILT) }),
+      );
+    }
     if (squeeze && previous) {
       // "*" means: the previous row repeats until this offset.
       fill(chunks, previous, offset - expected);
@@ -233,7 +270,14 @@ export function parseHexDump(input: string): ParsedDump {
     at += c.length;
   }
   // "xxd" and "hexdump -C / od" are command names: data, not text.
-  const format = kind === 'xxd' ? 'xxd' : kind === 'words' ? T('format.words') : 'hexdump -C / od';
+  const format =
+    kind === 'octal'
+      ? 'od'
+      : kind === 'xxd'
+        ? 'xxd'
+        : kind === 'words'
+          ? T('format.words')
+          : 'hexdump -C / od';
   return { bytes, format, filled };
 }
 

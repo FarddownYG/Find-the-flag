@@ -4310,6 +4310,7 @@
   "tool.hexdump.detect.dump": "xxd / hexdump लिस्टिंग जैसा दिखता है",
   "tool.hexdump.error.empty": "डंप करने को कुछ नहीं: कोई फ़ाइल डालें या कुछ टेक्स्ट चिपकाएँ।",
   "tool.hexdump.error.emptyRange": "चुनी गई रेंज खाली है।",
+  "tool.hexdump.error.gap": "पंक्ति {line} सीधे ऑफ़सेट {offset} पर जाती है: इसका मतलब {size} से ज़्यादा शून्य होंगे। वह ऑफ़सेट जाँचें, या सिर्फ़ ज़रूरी हिस्सा चिपकाएँ।",
   "tool.hexdump.error.negativeLength": "लंबाई ऋणात्मक नहीं हो सकती।",
   "tool.hexdump.error.noDump": "कोई hex डंप (xxd, hexdump -C, od) या सादा hex चिपकाएँ।",
   "tool.hexdump.error.noHex": "लाइन {line} में ऑफ़सेट के बाद कोई मान्य hex बाइट नहीं है: \"{text}\"।",

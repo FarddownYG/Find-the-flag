@@ -4200,6 +4200,7 @@
   "tool.hexdump.detect.dump": "看起来像 xxd / hexdump 输出",
   "tool.hexdump.error.empty": "没有可转储的内容：请拖入文件或粘贴一些文本。",
   "tool.hexdump.error.emptyRange": "所选范围为空。",
+  "tool.hexdump.error.gap": "第 {line} 行跳到偏移 {offset}：这意味着要填充超过 {size} 的零。请检查该偏移，或只粘贴需要的部分。",
   "tool.hexdump.error.negativeLength": "长度不能为负数。",
   "tool.hexdump.error.noDump": "请粘贴 hex 转储（xxd、hexdump -C、od）或纯 hex。",
   "tool.hexdump.error.noHex": "第 {line} 行的偏移之后没有有效的 hex 字节：“{text}”。",
