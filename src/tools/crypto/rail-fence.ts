@@ -6,6 +6,9 @@ import { rankScore } from './_fitness';
 
 const T = toolT('rail-fence');
 
+/** Candidates are ranked on their start: scoring a whole long text 400 times takes minutes. */
+const SCORE_SAMPLE = 1000;
+
 /** Rail (0-based) of every position of a zigzag with `rails` rails, starting `offset` steps in. */
 function railPattern(length: number, rails: number, offset: number): number[] {
   const cycle = 2 * (rails - 1);
@@ -109,7 +112,7 @@ export default defineTool({
         const out = railFenceDecrypt(text, r, o);
         if (seen.has(out)) continue; // as many rails as characters leaves the text unchanged
         seen.add(out);
-        rows.push({ rails: r, offset: o, out, score: rankScore(out) });
+        rows.push({ rails: r, offset: o, out, score: rankScore(out.slice(0, SCORE_SAMPLE)) });
       }
     }
     const ranked = rows.sort(

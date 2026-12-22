@@ -91,3 +91,12 @@ describe('rail fence paste', () => {
     expect(out[0]).toMatchObject({ value: 'WEAREDISCOVEREDFLEEATONCE' });
   });
 });
+
+// Every rail and offset is a candidate: scoring each on the whole of a long text took a minute.
+describe('rail fence on a long text', () => {
+  it('still finds the rails quickly', () => {
+    const plain = PROSE_A.replace(/[^A-Za-z]/g, '').repeat(Math.ceil(9000 / PROSE_A.length));
+    const out = run(railFenceEncrypt(plain, 7), {});
+    expect(out[0]).toMatchObject({ value: plain });
+  }, 20_000);
+});
