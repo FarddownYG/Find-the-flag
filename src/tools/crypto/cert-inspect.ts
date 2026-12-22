@@ -258,7 +258,7 @@ export default defineTool({
     if (first)
       out.push({
         type: 'note',
-        level: first.w.weak ? 'error' : 'info',
+        level: first.w.weak ? 'warn' : 'info',
         text: verdict(first.cert, first.w, now),
       });
     if (certs.length > 1)
