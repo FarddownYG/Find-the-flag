@@ -57,6 +57,31 @@ function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0;
 }
 
+// ---------- JSON ----------
+
+/** Marks an integer JavaScript cannot hold exactly; a private-use character no claim contains. */
+const BIG = '\uE000';
+
+/** JSON.parse that keeps the digits of integers above 2^53 (snowflake ids) as marked strings. */
+function parseJson(source: string): unknown {
+  return JSON.parse(
+    source.replace(/"(?:[^"\\]|\\.)*"|-?\d[\d.eE+-]*/g, (tok) =>
+      /^-?\d+$/.test(tok) && !Number.isSafeInteger(Number(tok)) ? `"${BIG}${tok}${BIG}"` : tok,
+    ),
+  );
+}
+
+/** JSON.stringify that writes the integers marked by parseJson back as numbers. */
+const showJson = (value: unknown, indent?: number): string =>
+  (JSON.stringify(value, null, indent) ?? '').replace(
+    new RegExp(`"${BIG}(-?\\d+)${BIG}"`, 'g'),
+    '$1',
+  );
+
+/** A claim as text: strings without their quotes, everything else as JSON. */
+const showText = (v: unknown): string =>
+  typeof v === 'string' && !v.startsWith(BIG) ? v : showJson(v);
+
 // ---------- parsing ----------
 
 interface Token {
@@ -74,6 +99,9 @@ const TOKEN_RE = /eyJ[\w-]*(?:\.[\w-]*){1,4}/;
 
 /** Finds a token in pasted text: a bare token, "Bearer ...", a cookie, a JSON field, a whole request. */
 function findToken(input: string): string {
+  // One token per line: joining the lines would glue two tokens into a fake 5-part one.
+  const several = input.match(/(eyJ[\w-]*\.[\w-]+\.[\w-]*)\s+(?:Bearer\s+)?eyJ[\w-]*\./i);
+  if (several) return several[1]!;
   const compact = input.replace(/\s+/g, '');
   const whole = compact.match(/^(?:Bearer|bearer)?(eyJ[\w-]*(?:\.[\w-]*){1,4})$/);
   if (whole) return whole[1]!;
@@ -111,7 +139,7 @@ function parseToken(input: string): Token {
     throw new ToolError(T('error.partCount', { count: parts.length }));
   let header: unknown;
   try {
-    header = JSON.parse(utf8Decode(decodePart(parts[0]!, 'header')));
+    header = parseJson(utf8Decode(decodePart(parts[0]!, 'header')));
   } catch (e) {
     if (e instanceof ToolError) throw e;
     throw new ToolError(T('error.headerNotJson'));
@@ -120,7 +148,7 @@ function parseToken(input: string): Token {
   const payloadText = utf8Decode(decodePart(parts[1]!, 'payload'));
   let payload: unknown;
   try {
-    payload = JSON.parse(payloadText);
+    payload = parseJson(payloadText);
   } catch {
     payload = payloadText;
   }
@@ -159,7 +187,7 @@ interface TimeInfo {
 
 function timeInfo(v: unknown): TimeInfo {
   if (typeof v !== 'number' || !Number.isFinite(v)) {
-    return { value: typeof v === 'string' ? v : JSON.stringify(v), guessedMs: false };
+    return { value: typeof v === 'string' ? v : showJson(v), guessedMs: false };
   }
   const guessedMs = Math.abs(v) > 1e11;
   const ms = guessedMs ? v : v * 1000;
@@ -198,7 +226,7 @@ function claimsTable(payload: Rec, now: number): Output[] {
     const meaning: string[] = [];
     const claimName = Object.hasOwn(CLAIM_NAMES, k) ? CLAIM_NAMES[k] : undefined;
     if (claimName) meaning.push(claimName());
-    let shown = typeof v === 'string' ? v : JSON.stringify(v);
+    let shown = showText(v);
     if (k === 'exp' || k === 'nbf' || k === 'iat') {
       const t = timeInfo(v);
       shown = t.value;
@@ -213,7 +241,7 @@ function claimsTable(payload: Rec, now: number): Output[] {
       }
     }
     if (PRIVILEGE_CLAIMS.has(k)) meaning.push(T('meaning.privilege'));
-    rows.push([k, shown ?? '', meaning.join(' · ')]);
+    rows.push([k, shown, meaning.join(' · ')]);
   }
   const exp = timeInfo(payload.exp);
   const expired = T('row.expired');
@@ -277,10 +305,9 @@ async function securityNotes(t: Token): Promise<Output[]> {
       text: T('note.asymmetric', { alg }),
     });
   }
-  const show = (v: unknown) => (typeof v === 'string' ? v : JSON.stringify(v));
-  if (t.header.kid !== undefined) warn(T('note.kid', { value: show(t.header.kid) }));
-  if (t.header.jku !== undefined) warn(T('note.jku', { value: show(t.header.jku) }));
-  if (t.header.x5u !== undefined) warn(T('note.x5u', { value: show(t.header.x5u) }));
+  if (t.header.kid !== undefined) warn(T('note.kid', { value: showText(t.header.kid) }));
+  if (t.header.jku !== undefined) warn(T('note.jku', { value: showText(t.header.jku) }));
+  if (t.header.x5u !== undefined) warn(T('note.x5u', { value: showText(t.header.x5u) }));
   if (t.header.jwk !== undefined) warn(T('note.jwk'));
   if (t.header.x5c !== undefined) warn(T('note.x5c'));
   return notes;
@@ -288,14 +315,12 @@ async function securityNotes(t: Token): Promise<Output[]> {
 
 async function decode(t: Token): Promise<Output[]> {
   const out: Output[] = [
-    { type: 'text', label: T('label.header'), value: JSON.stringify(t.header, null, 2) },
+    { type: 'text', label: T('label.header'), value: showJson(t.header, 2) },
     {
       type: 'text',
       label: T('label.payload'),
       value:
-        isRecord(t.payload) || Array.isArray(t.payload)
-          ? JSON.stringify(t.payload, null, 2)
-          : t.payloadText,
+        isRecord(t.payload) || Array.isArray(t.payload) ? showJson(t.payload, 2) : t.payloadText,
     },
   ];
   if (isRecord(t.payload)) out.push(...claimsTable(t.payload, Date.now()));
@@ -403,6 +428,23 @@ async function importPublicKey(input: string, alg: string, kid: unknown): Promis
 
 // ---------- modes ----------
 
+/**
+ * The HMAC keys a typed secret may stand for. Browsers drop the line breaks of a PEM pasted in the
+ * one-line secret box, yet the algorithm-confusion attack signs with the exact bytes of the key
+ * file: put them back (64 columns), with the final newline of the file, then without it.
+ */
+function hmacKeys(secret: string, isB64: boolean): { keys: Uint8Array[]; pem: boolean } {
+  if (isB64) return { keys: [fromBase64(secret)], pem: false };
+  const m =
+    /^\s*(-----BEGIN [A-Z0-9 ]+-----)([A-Za-z0-9+/=\s]+)(-----END [A-Z0-9 ]+-----)\s*$/.exec(
+      secret,
+    );
+  if (!m || /[\r\n]/.test(secret)) return { keys: [utf8Encode(secret)], pem: false };
+  const body = m[2]!.replace(/\s+/g, '').match(/.{1,64}/g) ?? [];
+  const text = [m[1]!, ...body, m[3]!].join('\n');
+  return { keys: [utf8Encode(`${text}\n`), utf8Encode(text)], pem: true };
+}
+
 async function verify(
   t: Token,
   secret: string,
@@ -427,8 +469,8 @@ async function verify(
   const hmacAlgo = HS[alg];
   if (hmacAlgo) {
     if (!secret) throw new ToolError(T('error.verifyNeedsSecret', { alg }));
-    const key = secretIsB64 ? fromBase64(secret) : utf8Encode(secret);
-    ok = equalBytes((await createHmac(hmacAlgo))(key, data), t.signature);
+    const mac = await createHmac(hmacAlgo);
+    ok = hmacKeys(secret, secretIsB64).keys.some((k) => equalBytes(mac(k, data), t.signature));
   } else if (ASYM[alg]) {
     if (!publicKey.trim()) throw new ToolError(T('error.needsPublicKey', { alg }));
     const key = await importPublicKey(publicKey, alg, t.header.kid);
@@ -448,7 +490,7 @@ async function verify(
 }
 
 function encodeSegment(value: unknown): string {
-  return b64url(utf8Encode(JSON.stringify(value)));
+  return b64url(utf8Encode(showJson(value)));
 }
 
 /** Header and payload to sign: from an existing token, `{header, payload}` JSON, or a bare payload. */
@@ -462,7 +504,7 @@ function signSource(input: string): { header: Rec; payload: unknown } {
   }
   let parsed: unknown;
   try {
-    parsed = JSON.parse(trimmed);
+    parsed = parseJson(trimmed);
   } catch {
     throw new ToolError(T('error.signBadJson'));
   }
@@ -502,10 +544,20 @@ async function sign(
   const hmacAlgo = HS[alg];
   if (!hmacAlgo) throw new ToolError(T('error.cannotSign', { alg }));
   if (!secret) throw new ToolError(T('error.signNeedsSecret', { alg }));
-  const key = secretIsB64 ? fromBase64(secret) : utf8Encode(secret);
+  const { keys, pem } = hmacKeys(secret, secretIsB64);
   const unsigned = make(alg, '');
-  const mac = (await createHmac(hmacAlgo))(key, utf8Encode(unsigned.slice(0, -1)));
-  return [{ type: 'text', label: T('label.signed', { alg }), value: unsigned + b64url(mac) }];
+  const mac = await createHmac(hmacAlgo);
+  const [first, second] = keys.map(
+    (k) => unsigned + b64url(mac(k, utf8Encode(unsigned.slice(0, -1)))),
+  );
+  const out: Output[] = [{ type: 'text', label: T('label.signed', { alg }), value: first! }];
+  if (pem && second) {
+    out.push(
+      { type: 'text', label: T('label.signedNoNewline', { alg }), value: second },
+      { type: 'note', level: 'info', text: T('note.pemSecret') },
+    );
+  }
+  return out;
 }
 
 async function crack(t: Token, extra: string): Promise<Output[]> {

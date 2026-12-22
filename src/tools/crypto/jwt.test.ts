@@ -455,3 +455,37 @@ describe('jwt detect', () => {
     expect(tool.detect!({ text: 'eyJub3QganNvbiJ9.e30.x', bytes: new Uint8Array() })).toBeNull();
   });
 });
+
+describe('jwt pasted as players paste it', () => {
+  // Python: hmac.new(open('public.pem', 'rb').read(), signing_input, 'sha256'), then without the last \\n
+  const FLAT =
+    '-----BEGIN PUBLIC KEY-----MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA1B9vGz+1dWWikLVRog9rnzXo8mgZFB8qE22oMnjMImQZmWPbxrWBkC1iXhwY/SvAPQ1UWZjEPXyAq+sLsz81HlgnPyxi/3y9tfD5KEmWlAZz4PGdcWjDqXmBCCiR1Z4JwAh+vORFXt/bmU/KWeKPcQeVS396k126nhxWbgO4w6hctIBMItSVxRRcGgQDeQwjl/67/9cgkxvC0mpCC3MU5bEhT1lzx0R5Tu9E5PORy2u4RDjrSOuHxUZhuroKq1e+Nljn7JAgl1EqBKxnV6/MH2g14VzyTc1yrDHbHAu4zMPwP5jw37CcWIj6oap4RHwETerQCAeQczrAGUmoAmze+wIDAQAB-----END PUBLIC KEY-----';
+  const WITH_NEWLINE =
+    'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyIjoiYWRtaW4ifQ.aso3safy2RwXAlcnWdcnWJQ4MCD3M17y6KoH3vF672w';
+  const WITHOUT_NEWLINE =
+    'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyIjoiYWRtaW4ifQ.sNsKV56BauzItKP2dXZmMwJOoNczjG5K_BWapDpCGEA';
+
+  it('restores the line breaks of a public key used as the HMAC secret (alg confusion)', async () => {
+    const r = await text('{"user":"admin"}', { mode: 'sign', alg: 'HS256', secret: FLAT });
+    expect(r).toContain(WITH_NEWLINE);
+    expect(r).toContain(WITHOUT_NEWLINE);
+    for (const token of [WITH_NEWLINE, WITHOUT_NEWLINE]) {
+      expect(await text(token, { mode: 'verify', secret: FLAT })).toContain('Signature is valid');
+    }
+  });
+
+  it('keeps integers above 2^53 exact, decoded and re-signed', async () => {
+    const token =
+      segs({ alg: 'none' }, {}).split('.')[0] + '.' + b64u('{"id":1234567890123456789}') + '.';
+    const r = await text(token);
+    expect(r).toContain('"id": 1234567890123456789');
+    expect(r).toContain('id\t1234567890123456789');
+    expect(await text(token, { mode: 'sign', alg: 'none' })).toContain(
+      b64u('{"id":1234567890123456789}'),
+    );
+  });
+
+  it('decodes the first of two tokens on two lines instead of calling them a JWE', async () => {
+    expect(await text(`${JWTIO}\n${WITH_NEWLINE}`)).toContain('John Doe');
+  });
+});
