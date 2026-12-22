@@ -233,7 +233,9 @@ export function decodeSstv(d: Demod, o: SstvOptions): SstvResult {
     if (chain.members.length < 6 || chain.members.length < 0.5 * span) {
       throw new SstvFailure('noSync', { vis: header ? 1 : 0 });
     }
-    if (top.timing > 0.08) {
+    // A header naming a mode this tool does not have (Wraase, say) leaves much less room for a
+    // lookalike: its line time must be close, not merely within a bad clock.
+    if (top.timing > (header ? 0.03 : 0.08)) {
       throw new SstvFailure(header ? 'unknownMode' : 'noMode', {
         period: Math.round(chainFit.b * 1000),
         code: header ? header.code : 0,

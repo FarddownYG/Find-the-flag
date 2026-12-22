@@ -815,3 +815,37 @@ describe('a long recording', () => {
     expect(seconds).toBeLessThan(8);
   });
 });
+
+describe('a header of an unsupported mode', () => {
+  it('is not decoded as a mode whose line time is 6 % away', async () => {
+    // Wraase SC2-120 (VIS 63, 475.5 ms a line) came out as Martin M1 (446 ms), wrong colours.
+    // Built here from the Martin M1 sample: its VIS replaced, its clock slowed by 6.5 %.
+    const { samples, rate } = sample('martin-m1');
+    const [hit] = findVisHeaders(demodulate(samples, rate));
+    const picture = samples.subarray(Math.round(hit!.imageStart * rate));
+    const tone = (hz: number, ms: number) => ({ hz, ms });
+    const bits = [0, 1, 2, 3, 4, 5, 6].map((i) => (63 >> i) & 1);
+    const vis = [
+      tone(1900, 300),
+      tone(1200, 10),
+      tone(1900, 300),
+      tone(1200, 30),
+      ...bits.map((b) => tone(b ? 1100 : 1300, 30)),
+      tone(bits.reduce((a, b) => a ^ b, 0) ? 1100 : 1300, 30),
+      tone(1200, 30),
+    ];
+    const slow = Math.round(rate / 1.065);
+    const head: number[] = [];
+    let phase = 0;
+    for (const { hz, ms } of vis) {
+      for (let n = 0; n < Math.round((slow * ms) / 1000); n++) {
+        phase += (2 * Math.PI * hz) / slow;
+        head.push(0.8 * Math.sin(phase));
+      }
+    }
+    const signal = new Float32Array(head.length + picture.length);
+    signal.set(head);
+    signal.set(picture, head.length);
+    await expect(runTool(audioInput(signal, slow))).rejects.toThrow('code 63');
+  });
+});
