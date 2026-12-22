@@ -156,6 +156,12 @@ describe('misspelt words', () => {
     expect(ids(query, 5)).toContain(id);
   });
 
+  it('gives what the right spelling gives, not every tool', () => {
+    expect(ids('wireshrak', 200)).toEqual(ids('wireshark', 200));
+    expect(ids('brainfukc', 200)).toEqual(ids('brainfuck', 200));
+    expect(ids('spectrogramme', 200).length).toBeLessThan(15);
+  });
+
   it('a number is not a typo, and a word close to nothing finds nothing', () => {
     expect(ids('base6')).toEqual([]);
     expect(ids('sha999')).toEqual([]);

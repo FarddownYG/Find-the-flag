@@ -121,7 +121,7 @@ function corrections(word: string, tools: readonly AnyTool[]): string[] {
   )) {
     // A number is never a typo: "base6" is not base36, "md6" is not md5.
     if (candidate.length < 4 || digits(candidate) !== digits(word)) continue;
-    const d = typos(word, candidate, distance - 1);
+    const d = typos(word, candidate, distance);
     if (d < distance) [best, distance] = [[candidate], d];
     else if (d === distance && best.length) best.push(candidate);
   }
