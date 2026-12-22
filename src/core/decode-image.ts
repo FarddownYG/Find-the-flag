@@ -1,6 +1,7 @@
 import { decode as decodePng, type DecodedPng } from 'fast-png';
 import { ToolError } from './errors';
 import { t } from '../i18n';
+import { isPackedInterlaced, type PngSamples, readPngSamples } from './_png-samples';
 import type { RgbaImage } from './types';
 import { u16le, u32le } from '../lib/bytes';
 
@@ -11,15 +12,35 @@ import { u16le, u32le } from '../lib/bytes';
  */
 export function decodeImageExact(bytes: Uint8Array): RgbaImage | null {
   if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    if (isPackedInterlaced(bytes)) {
+      const read = readPngSamples(bytes);
+      if (read) return samplesToRgba(read);
+    }
     let png: DecodedPng;
     try {
       png = decodePng(bytes);
     } catch (e) {
+      // fast-png gives up on a damaged ancillary chunk, a missing IEND or a height that promises
+      // too many rows. Browsers show those files, and so must the tools that look inside them.
+      const read = readPngSamples(bytes);
+      if (read) return samplesToRgba(read);
       throw new ToolError(t('core.png.failed', { message: (e as Error).message }));
     }
-    return pngToRgba(png);
+    return samplesToRgba({
+      width: png.width,
+      height: png.height,
+      depth: png.depth,
+      channels: png.channels,
+      samples: unpackSamples(png),
+      palette: png.palette,
+      transparency: png.transparency && [...png.transparency],
+    });
   }
-  if (bytes[0] === 0x42 && bytes[1] === 0x4d) return decodeBmp(bytes);
+  if (bytes[0] === 0x42 && bytes[1] === 0x4d) {
+    // RLE4/RLE8: opaque palette pixels, which the browser decodes as they are.
+    const compression = u32le(bytes, 14) >= 40 ? u32le(bytes, 30) : 0;
+    return compression === 1 || compression === 2 ? null : decodeBmp(bytes);
+  }
   if (bytes[0] === 0x50 && bytes[1]! >= 0x31 && bytes[1]! <= 0x36) return decodeNetpbm(bytes);
   return null;
 }
@@ -140,9 +161,9 @@ export function decodeNetpbm(b: Uint8Array): RgbaImage {
   return { width, height, data: out };
 }
 
-function unpackSamples(png: DecodedPng): Uint8Array | Uint16Array | Uint8ClampedArray {
+function unpackSamples(png: DecodedPng): Uint8Array | Uint16Array {
   const { depth, width, height, channels } = png;
-  if (depth >= 8) return png.data;
+  if (depth >= 8) return png.data as Uint8Array | Uint16Array;
   const src = png.data as Uint8Array;
   const perRow = width * channels;
   const rowBytes = Math.ceil((perRow * depth) / 8);
@@ -158,9 +179,8 @@ function unpackSamples(png: DecodedPng): Uint8Array | Uint16Array | Uint8Clamped
   return out;
 }
 
-function pngToRgba(png: DecodedPng): RgbaImage {
-  const { width, height, channels, depth } = png;
-  const samples = unpackSamples(png);
+function samplesToRgba(png: PngSamples): RgbaImage {
+  const { width, height, channels, depth, samples } = png;
   const out = new Uint8ClampedArray(width * height * 4);
   const n = width * height;
   const max = (1 << depth) - 1;
@@ -169,42 +189,71 @@ function pngToRgba(png: DecodedPng): RgbaImage {
     depth === 16 ? v >> 8 : depth === 8 ? v : Math.round((v * 255) / max);
   if (png.palette) {
     const pal = png.palette;
-    const trns = png.transparency;
     for (let i = 0; i < n; i++) {
       const idx = samples[i]!;
       const c = pal[idx] ?? [0, 0, 0];
       out[i * 4] = c[0]!;
       out[i * 4 + 1] = c[1]!;
       out[i * 4 + 2] = c[2]!;
-      out[i * 4 + 3] = c.length > 3 ? c[3]! : (trns?.[idx] ?? 255);
+      out[i * 4 + 3] = c[3] ?? 255;
     }
     return { width, height, data: out };
   }
+  // Grey and RGB images can name one colour that is fully transparent (tRNS).
+  const key = png.transparency;
+  const alphaOf = (s: number) => {
+    if (!key?.length) return 255;
+    for (let c = 0; c < channels; c++) if (samples[s + c] !== key[c]) return 255;
+    return 0;
+  };
   for (let i = 0; i < n; i++) {
     const s = i * channels;
     if (channels === 1 || channels === 2) {
       const g = to8(samples[s]!);
       out[i * 4] = out[i * 4 + 1] = out[i * 4 + 2] = g;
-      out[i * 4 + 3] = channels === 2 ? to8(samples[s + 1]!) : 255;
+      out[i * 4 + 3] = channels === 2 ? to8(samples[s + 1]!) : alphaOf(s);
     } else {
       out[i * 4] = to8(samples[s]!);
       out[i * 4 + 1] = to8(samples[s + 1]!);
       out[i * 4 + 2] = to8(samples[s + 2]!);
-      out[i * 4 + 3] = channels === 4 ? to8(samples[s + 3]!) : 255;
+      out[i * 4 + 3] = channels === 4 ? to8(samples[s + 3]!) : alphaOf(s);
     }
   }
   return { width, height, data: out };
 }
 
-/** Uncompressed BMP (1/4/8/24/32 bpp, BI_RGB or BI_BITFIELDS with standard masks). */
+/** Where a BMP bit field sits: v = (pixel & mask) >>> shift, on `max` levels. */
+interface BmpField {
+  mask: number;
+  shift: number;
+  max: number;
+}
+
+function bmpField(mask: number): BmpField {
+  let shift = 0;
+  while (shift < 31 && mask && !((mask >>> shift) & 1)) shift++;
+  return { mask, shift, max: mask >>> shift };
+}
+
+const readField = (px: number, f: BmpField, missing: number) =>
+  f.max === 255
+    ? (px & f.mask) >>> f.shift
+    : f.max
+      ? Math.round((((px & f.mask) >>> f.shift) * 255) / f.max)
+      : missing;
+
+/** Uncompressed BMP (1/4/8/16/24/32 bpp; BI_RGB or BI_BITFIELDS with any mask; OS/2 headers). */
 export function decodeBmp(b: Uint8Array): RgbaImage {
-  if (b.length < 54) throw new ToolError(t('core.bmp.short'));
+  if (b.length < 26) throw new ToolError(t('core.bmp.short'));
   const dataOffset = u32le(b, 10);
   const headerSize = u32le(b, 14);
-  const width = u32le(b, 18) | 0;
-  const rawHeight = u32le(b, 22) | 0;
-  const bpp = u16le(b, 28);
-  const compression = u32le(b, 30);
+  // BITMAPCOREHEADER: 16-bit sizes, no compression field, 3-byte palette entries.
+  const core = headerSize === 12;
+  if (!core && b.length < 54) throw new ToolError(t('core.bmp.short'));
+  const width = core ? u16le(b, 18) : u32le(b, 18) | 0;
+  const rawHeight = core ? u16le(b, 20) : u32le(b, 22) | 0;
+  const bpp = core ? u16le(b, 24) : u16le(b, 28);
+  const compression = core ? 0 : u32le(b, 30);
   if (compression !== 0 && compression !== 3) {
     throw new ToolError(t('core.bmp.compression', { compression }));
   }
@@ -216,24 +265,40 @@ export function decodeBmp(b: Uint8Array): RgbaImage {
   const rowSize = Math.ceil((bpp * width) / 32) * 4;
   const palette: number[][] = [];
   if (bpp <= 8) {
-    const colors = u32le(b, 46) || 1 << bpp;
+    const colors = Math.min((core ? 0 : u32le(b, 46)) || 1 << bpp, 1 << bpp);
     const palStart = 14 + headerSize;
     for (let i = 0; i < colors; i++) {
-      const p = palStart + i * 4;
+      const p = palStart + i * (core ? 3 : 4);
       palette.push([b[p + 2] ?? 0, b[p + 1] ?? 0, b[p] ?? 0]);
     }
   }
+  // Bit fields: the four masks follow the first 40 header bytes; the alpha one is optional.
+  const masks = compression === 3 && (bpp === 16 || bpp === 32);
+  const hasAlphaMask = masks && headerSize >= 56;
+  const [fr, fg, fb, fa] = (
+    masks
+      ? [u32le(b, 54), u32le(b, 58), u32le(b, 62), hasAlphaMask ? u32le(b, 66) : 0]
+      : [0x7c00, 0x03e0, 0x001f, 0]
+  ).map(bmpField) as [BmpField, BmpField, BmpField, BmpField];
   const out = new Uint8ClampedArray(width * height * 4);
   for (let y = 0; y < height; y++) {
     const row = dataOffset + (bottomUp ? height - 1 - y : y) * rowSize;
     for (let x = 0; x < width; x++) {
       const o = (y * width + x) * 4;
-      if (bpp === 24 || bpp === 32) {
+      if (bpp === 16 || masks) {
+        const p = row + x * (bpp / 8);
+        let px = 0;
+        if (p + bpp / 8 <= b.length) px = bpp === 16 ? u16le(b, p) : u32le(b, p);
+        out[o] = readField(px, fr, 0);
+        out[o + 1] = readField(px, fg, 0);
+        out[o + 2] = readField(px, fb, 0);
+        out[o + 3] = readField(px, fa, 255);
+      } else if (bpp === 24 || bpp === 32) {
         const p = row + x * (bpp / 8);
         out[o] = b[p + 2] ?? 0;
         out[o + 1] = b[p + 1] ?? 0;
         out[o + 2] = b[p] ?? 0;
-        out[o + 3] = bpp === 32 && compression === 3 ? (b[p + 3] ?? 255) : 255;
+        out[o + 3] = 255;
       } else if (bpp <= 8) {
         const bit = x * bpp;
         const byte = b[row + (bit >> 3)] ?? 0;

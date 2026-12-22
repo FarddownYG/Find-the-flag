@@ -164,3 +164,110 @@ describe('decodeNetpbm: PBM / PGM / PPM', () => {
     expect(() => decodeNetpbm(enc.encode('P7\n2 2\n255\n'))).toThrow();
   });
 });
+
+/**
+ * Files written by an independent encoder (Python zlib + the PNG spec, ImageMagick for the BMPs);
+ * the expected pixels were read back with Pillow.
+ */
+describe('decodeImageExact: valid or repairable files other decoders open', () => {
+  const read = (hex: string) => decode(Uint8Array.from(hex.match(/../g)!, (h) => parseInt(h, 16)));
+  const rgbaRows = (hex: string) => {
+    const { width, data } = read(hex);
+    const px: number[][] = [];
+    for (let i = 0; i < data.length; i += 4) px.push([...data.slice(i, i + 4)]);
+    return Array.from({ length: px.length / width }, (_, y) =>
+      px.slice(y * width, (y + 1) * width),
+    );
+  };
+  const reds = (hex: string) => rgbaRows(hex).map((r) => r.map((p) => p[0]));
+  const RGB4 = [
+    [
+      [1, 2, 3, 255],
+      [4, 5, 6, 255],
+    ],
+    [
+      [7, 8, 9, 255],
+      [1, 2, 3, 255],
+    ],
+  ];
+
+  it('reads an interlaced 2-bit palette PNG', () => {
+    expect(
+      reds(
+        '89504e470d0a1a0a0000000d49484452000000090000000502030000019d3a1e6e0000000c504c54450a141e28323c46505a646e78c64877df0000002049444154789c63600083058c0b183a1a18ee329633a531f8f939303e61b8030044bc06a461a619190000000049454e44ae426082',
+      ),
+    ).toEqual([
+      [10, 100, 70, 40, 10, 100, 70, 40, 10],
+      [40, 10, 100, 70, 40, 10, 100, 70, 40],
+      [70, 40, 10, 100, 70, 40, 10, 100, 70],
+      [100, 70, 40, 10, 100, 70, 40, 10, 100],
+      [10, 100, 70, 40, 10, 100, 70, 40, 10],
+    ]);
+  });
+
+  it('reads an interlaced 1-bit greyscale PNG', () => {
+    expect(
+      reds(
+        '89504e470d0a1a0a0000000d4948445200000005000000030100000001044ac8c30000001649444154789c6368606060686058c0e0c0d8c0a00100125a028ac97a5a610000000049454e44ae426082',
+      ),
+    ).toEqual([
+      [255, 0, 255, 255, 0],
+      [0, 0, 255, 0, 255],
+      [255, 255, 0, 0, 255],
+    ]);
+  });
+
+  it('makes the tRNS colour of an RGB PNG transparent', () => {
+    const want = structuredClone(RGB4);
+    want[0]![0]![3] = 0;
+    want[1]![1]![3] = 0;
+    expect(
+      rgbaRows(
+        '89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a730000000674524e53000100020003c94babf50000001649444154789c636064626661656364e7e0fcf5eb17000732031d94e99f5b0000000049454e44ae426082',
+      ),
+    ).toEqual(want);
+  });
+
+  it('ignores a broken iCCP and pHYs chunk and a missing IEND', () => {
+    expect(
+      rgbaRows(
+        '89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a73000000066943435078000062616437bb3bf2000000037048597361626314e3bd4c0000001649444154789c636064626661656364e7e0fcf5eb17000732031d94e99f5b',
+      ),
+    ).toEqual(RGB4);
+  });
+
+  it('shows the rows that exist when the header announces too many', () => {
+    const rows = rgbaRows(
+      '89504e470d0a1a0a0000000d4948445200000002000000040802000000fdd49a730000001649444154789c636064626661656364e7e0fcf5eb17000732031d94e99f5b0000000049454e44ae426082',
+    );
+    expect(rows).toHaveLength(4);
+    expect(rows.slice(0, 2)).toEqual(RGB4);
+  });
+
+  const COLOURS = [
+    [
+      [255, 0, 0, 255],
+      [0, 255, 0, 255],
+      [0, 0, 255, 255],
+    ],
+    [
+      [255, 255, 255, 255],
+      [0, 0, 0, 255],
+    ],
+  ];
+
+  it('reads a 16-bit RGB565 BMP through its bit masks', () => {
+    const rows = rgbaRows(
+      '424d9a000000000000008a0000007c00000003000000020000000100100003000000100000000000000000000000000000000000000000f80000e00700001f000000000000004247527300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000ffff00000000000000f8e0071f000000',
+    );
+    expect(rows[0]).toEqual(COLOURS[0]);
+    expect(rows[1]!.slice(0, 2)).toEqual(COLOURS[1]);
+  });
+
+  it('reads a BMP with the 12-byte OS/2 header', () => {
+    const rows = rgbaRows(
+      '424d32000000000000001a0000000c0000000300020001001800ffffff0000000804080000000000ff00ff00ff0000000000',
+    );
+    expect(rows).toEqual([COLOURS[0], [...COLOURS[1]!, [8, 4, 8, 255]]]);
+  });
+});
