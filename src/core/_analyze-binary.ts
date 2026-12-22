@@ -29,6 +29,7 @@ import { isPe, parsePe } from '../tools/forensics/_exe-pe';
 import type { SectionRow } from '../tools/forensics/_exe-types';
 import { instructionLengths } from '../tools/forensics/_exe-x86-decoder';
 import { FLAG_RE } from '../tools/stego/_lsb-classify';
+import { flagConfidence } from './flags';
 import { lazyFile } from './prepare';
 import type { Finding } from './analyze';
 
@@ -117,6 +118,8 @@ async function directionBits(
 
 interface Decoded {
   flag?: string;
+  /** The flag opens the stream or the framed body (not a lookalike in the middle of noise). */
+  start?: boolean;
   /** Readable length-framed body, when there is one but no flag. */
   body?: string;
   size: number;
@@ -133,7 +136,9 @@ function readStream(stream: Uint8Array, order: string): Decoded | null {
     (framed !== undefined ? FLAG_RE.exec(framed)?.[0] : undefined) ??
     FLAG_RE.exec(latin1Decode(stream))?.[0];
   const how = header ? `${order} · ${header.kind} length header` : order;
-  if (flag) return { flag, size: flag.length, detail: how };
+  const start =
+    flag !== undefined && (framed?.startsWith(flag) || latin1Decode(stream).startsWith(flag));
+  if (flag) return { flag, start, size: flag.length, detail: how };
   if (framed !== undefined && framed.length >= MIN_CANDIDATE) {
     return { body: framed, size: framed.length, detail: how };
   }
@@ -162,7 +167,7 @@ export async function detectBinary(bytes: Uint8Array, name?: string): Promise<Fi
           flags.add(decoded.flag);
           out.push({
             kind: 'flag',
-            confidence: 'confirmed',
+            confidence: decoded.start ? 'confirmed' : flagConfidence(decoded.flag),
             title: decoded.flag,
             detail,
             flag: decoded.flag,

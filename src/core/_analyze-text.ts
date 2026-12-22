@@ -9,7 +9,7 @@
  * and a 'candidate' otherwise. Plain prose yields nothing. Pure and deterministic: bytes in,
  * findings out.
  */
-import { buildFlagRegex, findFlags, gluedPrefixLength } from './flags';
+import { buildFlagRegex, flagConfidence, selectFlags } from './flags';
 import { analyse as cipherStats } from '../tools/crypto/_cipher-identify-stats';
 import { rankFamilies, type Family } from '../tools/crypto/_cipher-identify-rank';
 import {
@@ -47,23 +47,37 @@ const IGNORED_FAMILIES = new Set<Family['id']>(['plain', 'flat']);
 
 const flagRe = buildFlagRegex();
 
-/** The first flag-shaped token of a text, or null. */
+/** The flag of a text (a known format first), or null. */
 function flagIn(text: string): string | null {
-  const hit = findFlags(text, flagRe, 5)[0];
-  if (!hit) return null;
-  return hit.value.slice(gluedPrefixLength(hit.value));
+  const [first] = selectFlags(text, flagRe);
+  return first ?? null;
 }
+
+const decoded = (flag: string, detail: string): Finding => ({
+  kind: 'decoded',
+  confidence: flagConfidence(flag),
+  title: flag,
+  detail,
+  flag,
+});
+
+const isConfirmed = (f: Finding): boolean => f.confidence === 'confirmed';
 
 /** A flag recovered by the encoding chain: the flag, and the steps that led to it. */
 function chainFlag(bytes: Uint8Array): { flag: string; recipe: string } | null {
   const result = autoDecode(bytes, { flagPrefix: OWN_PREFIX });
+  let other: { flag: string; recipe: string } | null = null;
   for (const c of result.ranked as Candidate[]) {
     // The input as it is does not count: nothing was decoded.
     if (c.recipe.length === 0 || !c.textLike || c.text === null) continue;
     const flag = flagIn(c.text);
-    if (flag) return { flag, recipe: recipeName(c) };
+    if (!flag) continue;
+    const hit = { flag, recipe: recipeName(c) };
+    // A known format wins over a mere flag shape met earlier (the flag still under ROT13...).
+    if (flagConfidence(flag) === 'confirmed') return hit;
+    if (flagConfidence(flag) === 'probable') other ??= hit;
   }
-  return null;
+  return other;
 }
 
 interface Reading2 {
@@ -110,15 +124,7 @@ function wordFindings(text: string): Finding[] {
   for (const r of readings) {
     const flag = flagIn(latin1(r.bytes));
     if (flag) {
-      return [
-        {
-          kind: 'decoded',
-          confidence: 'confirmed',
-          title: flag,
-          detail: `symbol-words (${r.label})`,
-          flag,
-        },
-      ];
+      return [decoded(flag, `symbol-words (${r.label})`)];
     }
   }
   // No flag: a readable stream is only a hint (a random mapping often reads by chance on short text).
@@ -156,20 +162,10 @@ function hollowayFindings(text: string): Finding[] {
   const detail = hollowayDetail(d);
 
   const direct = flagIn(message);
-  if (direct)
-    return [{ kind: 'decoded', confidence: 'confirmed', title: direct, detail, flag: direct }];
+  if (direct) return [decoded(direct, detail)];
 
   const chain = chainFlag(utf8Encode(message));
-  if (chain)
-    return [
-      {
-        kind: 'decoded',
-        confidence: 'confirmed',
-        title: chain.flag,
-        detail: `${detail} → ${chain.recipe}`,
-        flag: chain.flag,
-      },
-    ];
+  if (chain) return [decoded(chain.flag, `${detail} → ${chain.recipe}`)];
 
   // A readable sentence, or a clean decode (no replacement chars) over enough deliberate carriers,
   // is a hidden message worth surfacing — even when it is a token like `ftf_homoglyph_1` rather
@@ -202,16 +198,7 @@ function bidiFindings(text: string): Finding[] {
   if (!BIDI_TEST.test(text)) return [];
   const logical = text.replace(BIDI_ALL, '');
   const flag = flagIn(logical);
-  if (flag)
-    return [
-      {
-        kind: 'decoded',
-        confidence: 'confirmed',
-        title: flag,
-        detail: 'bidi (Trojan Source)',
-        flag,
-      },
-    ];
+  if (flag) return [decoded(flag, 'bidi (Trojan Source)')];
   const reading = logical.replace(/\s+/g, ' ').trim();
   if (reading.length < 2) return [];
   return [
@@ -247,30 +234,21 @@ export async function detectText(bytes: Uint8Array, name?: string): Promise<Find
   const text = info.text;
 
   const chain = chainFlag(bytes);
-  if (chain) {
-    return [
-      {
-        kind: 'decoded',
-        confidence: 'confirmed',
-        title: chain.flag,
-        detail: chain.recipe,
-        flag: chain.flag,
-      },
-    ];
-  }
+  if (chain && flagConfidence(chain.flag) === 'confirmed')
+    return [decoded(chain.flag, chain.recipe)];
+  const weak = chain ? [decoded(chain.flag, chain.recipe)] : [];
 
   const bidi = bidiFindings(text);
-  if (bidi.some((f) => f.confidence === 'confirmed')) return bidi;
+  if (bidi.some(isConfirmed)) return bidi;
   const holloway = hollowayFindings(text);
-  if (holloway.some((f) => f.confidence === 'confirmed')) return [...holloway, ...bidi];
+  if (holloway.some(isConfirmed)) return [...holloway, ...bidi];
   const hidden = hiddenChannelFindings(text);
-  if (hidden.some((f) => f.confidence === 'confirmed')) return [...hidden, ...holloway, ...bidi];
+  if (hidden.some(isConfirmed)) return [...hidden, ...holloway, ...bidi];
 
   const findings = wordFindings(text);
-  if (findings.some((f) => f.confidence === 'confirmed'))
-    return [...findings, ...holloway, ...hidden, ...bidi];
+  if (findings.some(isConfirmed)) return [...findings, ...holloway, ...hidden, ...bidi];
   if (findings.length === 0) findings.push(...cipherFinding(text));
-  findings.push(...holloway, ...hidden, ...bidi);
+  findings.push(...weak, ...holloway, ...hidden, ...bidi);
   return findings;
 }
 
@@ -293,7 +271,7 @@ function hiddenChannelFindings(text: string): Finding[] {
     seen.add(msg);
     const flag = flagIn(c.text) ?? chainFlag(c.bytes)?.flag;
     if (flag) {
-      out.push({ kind: 'decoded', confidence: 'confirmed', title: flag, detail: c.scheme, flag });
+      out.push(decoded(flag, c.scheme));
     } else {
       // Unicode-aware readability: mostly printable code points (accents included), no replacement.
       const ok = cps.filter((ch) => ch >= ' ' && ch !== '�').length >= cps.length * 0.9;

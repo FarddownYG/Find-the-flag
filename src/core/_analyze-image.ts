@@ -43,6 +43,7 @@ import { parsePng, pngTexts } from '../tools/stego/_png';
 import { CHANNEL_LETTERS, scanQrPlanes } from '../tools/stego/_qr-planes';
 import { scanQrQuick } from '../tools/stego/_qr-scan';
 import { decodeImageExact } from './decode-image';
+import { flagConfidence } from './flags';
 import type { RgbaImage } from './types';
 import type { Finding } from './analyze';
 
@@ -69,7 +70,12 @@ function fromStream(method: string, stream: Uint8Array, hit: StreamHit | null): 
   if (!hit) return null;
   if (hit.kind === 'flag') {
     const flag = flagIn(stream);
-    if (flag) return { kind: 'flag', confidence: 'confirmed', title: flag, detail: method, flag };
+    if (flag) {
+      // Hundreds of settings are tried: noise gives a bare prefix{...} shape about once in a
+      // hundred pictures. A known format, or the stream starting with the flag, is proof.
+      const confidence = hit.flagAt === 0 ? 'confirmed' : flagConfidence(flag);
+      return { kind: 'flag', confidence, title: flag, detail: method, flag };
+    }
   }
   if (hit.kind === 'file' && hit.sig) {
     return {
@@ -113,7 +119,7 @@ function textChunkFindings(bytes: Uint8Array): Finding[] {
     if (m && m.index === 0 && i + 1 < texts.length && !FLAG_RE.test(texts[i]!.text)) {
       out.push({
         kind: 'flag',
-        confidence: 'confirmed',
+        confidence: flagConfidence(m[0]),
         title: m[0],
         detail: 'png-text',
         flag: m[0],
@@ -126,7 +132,7 @@ function textChunkFindings(bytes: Uint8Array): Finding[] {
     if (flag)
       out.push({
         kind: 'flag',
-        confidence: 'confirmed',
+        confidence: flagConfidence(flag),
         title: flag,
         detail: `png-text:${t.keyword}`,
         flag,
@@ -398,7 +404,8 @@ function qrPlaneFindings(img: RgbaImage): Finding[] {
     const where = `qr:${CHANNEL_LETTERS[p.channel]}${p.bit}`;
     const text = p.hit.code.data;
     const flag = FLAG_RE.exec(text)?.[0];
-    if (flag) return { kind: 'flag', confidence: 'confirmed', title: flag, detail: where, flag };
+    if (flag)
+      return { kind: 'flag', confidence: flagConfidence(flag), title: flag, detail: where, flag };
     const shown = text.length > 80 ? `${text.slice(0, 80)}…` : text;
     return {
       kind: 'stego-qr',

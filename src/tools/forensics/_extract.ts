@@ -16,7 +16,16 @@
  */
 import { Gunzip, Unzlib } from 'fflate';
 import { buildFlagRegex, KNOWN_PREFIX, selectFlags } from '../../core/flags';
-import { concatBytes, latin1Decode, latin1Encode, u32be, u32le, utf8Encode } from '../../lib/bytes';
+import {
+  concatBytes,
+  isValidUtf8,
+  latin1Decode,
+  latin1Encode,
+  u32be,
+  u32le,
+  utf8Decode,
+  utf8Encode,
+} from '../../lib/bytes';
 import { adler32, deflateScan, identify, tarHeaderValid } from '../../lib/signatures';
 import { plaintextScore } from '../../lib/english';
 import { analyse, buildCtx, DECODERS } from '../encoding/_decoders';
@@ -197,11 +206,16 @@ function structureOf(b: Uint8Array): Structure | null {
 // ---------- flags ----------
 
 function flagsOf(st: State, b: Uint8Array, textLike: boolean): string[] {
-  const text = latin1Decode(b.length > FLAG_SCAN ? b.subarray(0, FLAG_SCAN) : b);
-  const found = [...selectFlags(text, st.flagRe, st.flagCustom)];
-  // Binary data is full of lookalikes: only the well-known prefixes count there.
+  const scan = b.length > FLAG_SCAN ? b.subarray(0, FLAG_SCAN) : b;
+  if (textLike) return [...selectFlags(utf8Decode(scan), st.flagRe, st.flagCustom)];
+  // Binary data is full of lookalikes: only the well-known prefixes count there, and the body
+  // must be readable text (random bytes give "key{", high bytes and "}" once in a few hundred MB).
   const strong = new RegExp(`^(?:${st.flagCustom})$`);
-  return textLike ? found : found.filter((f) => KNOWN_PREFIX.test(f) || strong.test(f));
+  return [...selectFlags(latin1Decode(scan), st.flagRe, st.flagCustom)]
+    .filter((f) => KNOWN_PREFIX.test(f) || strong.test(f))
+    .map((f) => latin1Encode(f))
+    .filter((f) => isValidUtf8(f) && !f.some((c) => c < 0x20 || c === 0x7f))
+    .map((f) => utf8Decode(f));
 }
 
 // ---------- nodes ----------

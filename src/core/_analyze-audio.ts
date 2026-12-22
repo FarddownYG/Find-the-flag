@@ -22,6 +22,7 @@ import {
   type PcmLayout,
 } from '../tools/audio/_audio-stego-pcm';
 import { FLAG_RE } from '../tools/stego/_lsb-classify';
+import { flagConfidence } from './flags';
 import type { Finding } from './analyze';
 
 /** A readable run shorter than this is not worth a candidate (random bits reach it often). */
@@ -59,8 +60,9 @@ function fromHit(h: ScanHit, p: PcmLayout): Finding | null {
     if (flag) {
       // The flag pattern alone is weak proof over thousands of scanned bytes: audio-lab-stereo.wav
       // gives a random 32-bit number that fits as a length, and a pattern match 3 KB into the
-      // 'payload'. It is decisive only when the decoded payload (or stream) starts with the flag.
-      const decisive = hit.flagAt === 0;
+      // 'payload'. It is decisive only when the decoded payload (or stream) starts with the flag, or
+      // when the flag has a known format.
+      const decisive = hit.flagAt === 0 || flagConfidence(flag) === 'confirmed';
       return {
         kind: 'flag',
         confidence: decisive ? 'confirmed' : 'probable',

@@ -113,8 +113,8 @@ export function verdictOf(result: AnalysisResult): { key: string; params: Record
   const f = strongest(result);
   if (!f) return { key: 'ui.analysis.verdict.none', params: {} };
   const certain = f.confidence === 'confirmed';
-  if (f.kind === 'flag' && f.flag)
-    return { key: 'ui.analysis.verdict.flag', params: { flag: f.flag } };
+  // Whatever found it ("decoded" for a text): the answer is the flag, not "a hidden file".
+  if (certain && f.flag) return { key: 'ui.analysis.verdict.flag', params: { flag: f.flag } };
   if (f.kind === 'encrypted') {
     return f.size === undefined
       ? { key: 'ui.analysis.verdict.encryptedWhole', params: {} }

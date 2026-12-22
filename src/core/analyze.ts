@@ -22,6 +22,7 @@ import { detectCrypto } from './_analyze-crypto';
 import { detectImage } from './_analyze-image';
 import { detectText } from './_analyze-text';
 import { analyse } from '../tools/encoding/_decoders';
+import { flagConfidence } from './flags';
 
 export type Confidence = 'confirmed' | 'probable' | 'candidate';
 
@@ -193,7 +194,7 @@ export async function analyze(bytes: Uint8Array, name?: string): Promise<Analysi
     for (const flag of node.flags) {
       findings.push({
         kind: 'flag',
-        confidence: 'confirmed',
+        confidence: flagConfidence(flag),
         title: flag,
         detail: node.path,
         offset: node.offset,
