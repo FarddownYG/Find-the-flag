@@ -27,7 +27,8 @@ function macsOfLine(line: string): ParsedMac[] {
     const m = parseMac(cand);
     if (m) out.push(m);
   }
-  return out;
+  // Next to a full address, three pairs are a time or a date ("12:34:56"), not an OUI.
+  return out.some((m) => m.full) ? out.filter((m) => m.full) : out;
 }
 
 function flagsText(mac: ParsedMac): string {
@@ -89,7 +90,8 @@ function render(macs: ParsedMac[], table: OuiTable): Output[] {
   ];
 }
 
-const MAC_HINT = /[0-9a-f]{2}[:-][0-9a-f]{2}[:-][0-9a-f]{2}|[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}/i;
+const MAC_HINT =
+  /[0-9a-f]{2}[:-][0-9a-f]{2}[:-][0-9a-f]{2}|(?:[0-9a-f]{1,2}:){5}[0-9a-f]{1,2}|[0-9a-f]{4}\.[0-9a-f]{4}\.[0-9a-f]{4}/i;
 
 export default defineTool({
   id: 'oui-lookup',

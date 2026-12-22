@@ -6503,7 +6503,7 @@
   "tool.oui-lookup.val.multicast": "Multicast / группа",
   "tool.oui-lookup.val.multicastNote": "Multicast / групповой адрес",
   "tool.oui-lookup.val.unicast": "Unicast",
-  "tool.oui-lookup.val.unregistered": "Производитель не зарегистрирован",
+  "tool.oui-lookup.val.unregistered": "Нет в офлайн-таблице (недавние назначения могут отсутствовать)",
   "tool.packet-decode.col.field": "Поле",
   "tool.packet-decode.col.hex": "Hex",
   "tool.packet-decode.col.offset": "Смещение",

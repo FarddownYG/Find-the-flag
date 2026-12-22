@@ -6143,7 +6143,7 @@
   "tool.oui-lookup.val.multicast": "Multicast / groupe",
   "tool.oui-lookup.val.multicastNote": "Adresse multicast / de groupe",
   "tool.oui-lookup.val.unicast": "Unicast",
-  "tool.oui-lookup.val.unregistered": "Aucun fabricant enregistré",
+  "tool.oui-lookup.val.unregistered": "Absent de la table hors ligne (une attribution récente peut manquer)",
   "tool.packet-decode.col.field": "Champ",
   "tool.packet-decode.col.hex": "Hex",
   "tool.packet-decode.col.offset": "Offset",

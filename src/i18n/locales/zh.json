@@ -5963,7 +5963,7 @@
   "tool.oui-lookup.val.multicast": "Multicast / 组",
   "tool.oui-lookup.val.multicastNote": "Multicast / 组地址",
   "tool.oui-lookup.val.unicast": "Unicast",
-  "tool.oui-lookup.val.unregistered": "无已注册厂商",
+  "tool.oui-lookup.val.unregistered": "离线表中没有（可能缺少近期的分配）",
   "tool.packet-decode.col.field": "字段",
   "tool.packet-decode.col.hex": "十六进制 (hex)",
   "tool.packet-decode.col.offset": "偏移",

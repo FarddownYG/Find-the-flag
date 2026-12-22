@@ -6143,7 +6143,7 @@
   "tool.oui-lookup.val.multicast": "Multicast / समूह",
   "tool.oui-lookup.val.multicastNote": "Multicast / समूह पता",
   "tool.oui-lookup.val.unicast": "Unicast",
-  "tool.oui-lookup.val.unregistered": "कोई पंजीकृत विक्रेता नहीं",
+  "tool.oui-lookup.val.unregistered": "ऑफ़लाइन तालिका में नहीं (हाल का आवंटन छूटा हो सकता है)",
   "tool.packet-decode.col.field": "फ़ील्ड",
   "tool.packet-decode.col.hex": "हेक्स (hex)",
   "tool.packet-decode.col.offset": "ऑफ़सेट",

@@ -50,7 +50,14 @@ export function parseOuiTable(raw: string): OuiTable {
   return { byOui, wide };
 }
 
-const HEX_ONLY = /^[0-9a-f]+$/;
+/** Six groups with one separator; macOS and BSD drop the leading zeros ("0:1b:63:84:5:e6"). */
+const SIX =
+  /^[0-9a-f]{1,2}(?::[0-9a-f]{1,2}){5}$|^[0-9a-f]{2}([-. ])(?:[0-9a-f]{2}\1){4}[0-9a-f]{2}$/;
+/** Three groups: an OUI alone. Not with dots, where "10.0.2.15" would be one. */
+const THREE = /^[0-9a-f]{2}([-: ])[0-9a-f]{2}\1[0-9a-f]{2}$/;
+/** Cisco and friends: three groups of four. */
+const QUADS = /^[0-9a-f]{4}([-:. ])[0-9a-f]{4}\1[0-9a-f]{4}$/;
+const BARE = /^(?:[0-9a-f]{6}|[0-9a-f]{12})$/;
 
 export interface ParsedMac {
   /** 12 hex nibbles, lower-case, zero-padded when only an OUI was given. */
@@ -64,13 +71,24 @@ export interface ParsedMac {
 /**
  * Accept a MAC in any common spelling — `aa:bb:cc:dd:ee:ff`, `aa-bb-...`, `aabb.ccdd.eeff`,
  * bare `aabbccddeeff`, or a 6-nibble OUI — and return a normalised form, or null if it is not one.
+ * The groups must be those of a MAC: an IPv4 address or a date also has the right number of digits.
  */
 export function parseMac(token: string): ParsedMac | null {
-  const hex = token.replace(/[:.\- ]/g, '').toLowerCase();
-  if (!HEX_ONLY.test(hex)) return null;
-  if (hex.length === 12) return { hex12: hex, knownBits: 48, full: true };
-  if (hex.length === 6) return { hex12: hex + '000000', knownBits: 24, full: false };
-  return null;
+  const s = token
+    .trim()
+    .toLowerCase()
+    .replace(/^[([{<"']+|[)\]}>"']+$/g, '')
+    .replace(/^0x/, '');
+  if (!SIX.test(s) && !THREE.test(s) && !QUADS.test(s) && !BARE.test(s)) return null;
+  const hex = SIX.test(s)
+    ? s
+        .split(/[^0-9a-f]/)
+        .map((g) => g.padStart(2, '0'))
+        .join('')
+    : s.replace(/[^0-9a-f]/g, '');
+  return hex.length === 12
+    ? { hex12: hex, knownBits: 48, full: true }
+    : { hex12: `${hex}000000`, knownBits: 24, full: false };
 }
 
 /** The 48-bit address as a BigInt, from the 12-nibble form. */

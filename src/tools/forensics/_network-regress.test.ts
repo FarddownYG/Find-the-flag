@@ -9,6 +9,7 @@ import { findFlagHits } from './_pcap-extract';
 import { extractWpa } from './_wpa';
 import { mouseMoves } from './_usb-hid';
 import kerberosTool from './kerberos-extract';
+import ouiTool from './oui-lookup';
 
 // Regressions found by running the network tools against tools FTF did not write (scapy, impacket,
 // openssl, hashcat and John sources). Captures are built byte by byte here; every expected value is
@@ -359,5 +360,29 @@ describe('USB mouse report layouts', () => {
     expect(r.moves.map((m) => m.dx + 0)).toEqual(path.map((p) => p.dx + 0));
     expect(r.moves.map((m) => m.dy + 0)).toEqual(path.map((p) => p.dy + 0));
     expect(r.moves.map((m) => m.buttons)).toEqual(path.map((p) => p.buttons));
+  });
+});
+
+describe('MAC addresses in pasted output', () => {
+  const run = async (line: string) => resultToText(await ouiTool.run(line, {}));
+
+  it('does not read an IPv4 address or a time as an OUI', async () => {
+    // Linux `ip neigh`, Windows `arp -a`, tcpdump -e
+    for (const line of [
+      '10.0.2.15 dev eth0 lladdr 08:00:27:12:35:02 REACHABLE',
+      '  10.0.2.15             08-00-27-12-35-02     dynamic',
+      '12:34:56 08:00:27:12:35:02',
+    ]) {
+      const text = await run(line);
+      expect(text).toContain('MAC: 08:00:27:12:35:02');
+      expect(text).not.toMatch(/10:02:15|12:34:56/);
+    }
+    await expect(run('10.0.2.15')).rejects.toThrow('No MAC address');
+  });
+
+  it('reads the macOS spelling without leading zeros, and brackets', async () => {
+    expect(await run('? (192.168.1.1) at 0:1b:63:84:5:e6 on en0')).toContain('00:1b:63:84:05:e6');
+    expect(await run('dst=(00:00:0c:aa:bb:cc)')).toContain('00:00:0c:aa:bb:cc');
+    expect(await run('0x001b638445e6')).toContain('00:1b:63:84:45:e6');
   });
 });
