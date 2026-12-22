@@ -551,7 +551,7 @@ export function guessContext(text: string): ContextGuess {
   }
   const method: Method = /method\s*=\s*["']?post|^\s*POST\s+\S/im.test(text) ? 'POST' : 'GET';
   const params = [
-    ...text.matchAll(/<(?:input|select|textarea|button)\b[^>]*?\sname\s*=\s*["']?([^"'\s>]+)/gi),
+    ...text.matchAll(/<(?:input|select|textarea|button)\b[^<>]*?\sname\s*=\s*["']?([^"'\s>]+)/gi),
   ].map((m) => m[1]!);
   // Query strings: a bare URL, a form action, the request line of a pasted request.
   for (const [query] of text.matchAll(/\?[^\s"'<>#]+/g)) {
