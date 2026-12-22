@@ -40,6 +40,15 @@ export function combine(a: RgbaImage, b: RgbaImage, op: Op, amplify: boolean) {
         const v = OPS[op](va, vb);
         data[o + c] = amplify && (op === 'xor' || op === 'diff') && v ? 255 : v;
       }
+      const aa = a.data[ia + 3]!;
+      const ab = b.data[ib + 3]!;
+      if (aa !== ab) {
+        // Same colour, different transparency: show it as grey, or the pictures look identical.
+        if (!differs && (op === 'xor' || op === 'diff')) {
+          data[o] = data[o + 1] = data[o + 2] = amplify ? 255 : OPS[op](aa, ab);
+        }
+        differs = true;
+      }
       if (op === 'mask') data[o] = data[o + 1] = data[o + 2] = differs ? 255 : 0;
       data[o + 3] = 255;
       if (differs) {

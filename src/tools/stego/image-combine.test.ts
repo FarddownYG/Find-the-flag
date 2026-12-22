@@ -33,6 +33,21 @@ describe('image-combine', () => {
     expect(r.box).toBeNull();
   });
 
+  it('sees two images that only differ in transparency', () => {
+    const px = (alpha: number) => ({
+      width: 2,
+      height: 1,
+      data: new Uint8ClampedArray([9, 8, 7, 255, 9, 8, 7, alpha]),
+    });
+    const r = combine(px(255), px(254), 'xor', false);
+    expect(r.differing).toBe(1);
+    expect(r.box).toEqual({ minX: 1, maxX: 1, minY: 0, maxY: 0 });
+    expect([...r.image.data]).toEqual([0, 0, 0, 255, 1, 1, 1, 255]); // 255 ^ 254
+    expect([...combine(px(255), px(254), 'mask', true).image.data.slice(4, 7)]).toEqual([
+      255, 255, 255,
+    ]);
+  });
+
   it('asks for the second image', async () => {
     const a = await load('stego-twin-a.png');
     expect(() => tool.run(a, { other: null, op: 'xor', amplify: true })).toThrow(/Second image/);
