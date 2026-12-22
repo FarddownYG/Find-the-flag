@@ -62,14 +62,24 @@ export async function copyText(text: string, button?: HTMLElement): Promise<void
   }
 }
 
+/** Buttons showing a message right now, with the label to put back (a second click keeps it). */
+const flashing = new WeakMap<
+  HTMLElement,
+  { label: string; timer: ReturnType<typeof setTimeout> }
+>();
+
 function flash(button: HTMLElement, msg: string) {
-  const prev = button.textContent;
+  const now = flashing.get(button);
+  if (now) clearTimeout(now.timer);
+  const label = now?.label ?? button.textContent ?? '';
   button.textContent = msg;
   button.classList.add('is-flashed');
-  setTimeout(() => {
-    button.textContent = prev;
+  const timer = setTimeout(() => {
+    flashing.delete(button);
+    button.textContent = label;
     button.classList.remove('is-flashed');
   }, 1200);
+  flashing.set(button, { label, timer });
 }
 
 export function debounce<A extends unknown[]>(fn: (...a: A) => void, ms: number) {

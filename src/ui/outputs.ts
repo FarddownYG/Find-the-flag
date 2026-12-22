@@ -3,7 +3,7 @@ import { findFlags } from '../core/flags';
 import type { RawInput } from '../core/prepare';
 import { TOOLS } from '../core/registry';
 import type { Category, Output, RgbaImage, ToolResult } from '../core/types';
-import { formatSize, looksLikeText, utf8Decode } from '../lib/bytes';
+import { formatSize, looksLikeText, toHex, utf8Decode } from '../lib/bytes';
 import { clear, copyText, downloadBytes, h, type Child } from './dom';
 import { t } from '../i18n';
 import { categoryName, toolName } from '../i18n/tool-text';
@@ -186,7 +186,7 @@ export function hexView(bytes: Uint8Array, rowsPerPage = 64): HTMLElement {
           h('input', {
             type: 'text',
             class: 'hex-goto',
-            placeholder: 'go to 0x…',
+            placeholder: '0x…',
             'aria-label': t('ui.hex.gotoLabel'),
             onkeydown: (ev: KeyboardEvent) => {
               if (ev.key !== 'Enter') return;
@@ -207,12 +207,22 @@ function bytesBlock(o: Extract<Output, { type: 'bytes' }>, ctx: OutputContext): 
   const textual = looksLikeText(o.value);
   const body = h('div', { class: 'out-body' });
   let mode: 'text' | 'hex' = textual ? 'text' : 'hex';
-  const tabs = h('span', { class: 'seg seg-sm', role: 'group', 'aria-label': 'View as' });
-  const show = () => {
+  const tabs = h('span', { class: 'seg seg-sm', role: 'group', 'aria-label': t('ui.out.viewAs') });
+  const show = (all = false) => {
     clear(body);
     if (mode === 'text') {
-      const s = utf8Decode(o.value.subarray(0, TEXT_LIMIT));
-      body.append(h('pre', { class: 'out-pre' }, ...(flagged(s, ctx) as Child[])));
+      const s = utf8Decode(all ? o.value : o.value.subarray(0, TEXT_LIMIT));
+      const pre = h('pre', { class: 'out-pre' }, ...(flagged(s, ctx) as Child[]));
+      if (!all && o.value.length > TEXT_LIMIT) {
+        pre.append(
+          h(
+            'button',
+            { type: 'button', class: 'btn btn-ghost more', onclick: () => show(true) },
+            t('ui.out.showAllChars', { count: utf8Decode(o.value).length }),
+          ),
+        );
+      }
+      body.append(pre);
     } else body.append(hexView(o.value));
     for (const b of tabs.querySelectorAll('button'))
       b.setAttribute('aria-pressed', String(b.dataset.v === mode));
@@ -222,13 +232,14 @@ function bytesBlock(o: Extract<Output, { type: 'bytes' }>, ctx: OutputContext): 
       h(
         'button',
         { type: 'button', 'data-v': v, onclick: () => ((mode = v), show()) },
-        v === 'text' ? 'Text' : 'Hex',
+        t(v === 'text' ? 'ui.recipe.viewText' : 'ui.recipe.viewHex'),
       ),
     );
   }
   show();
   const copy: HTMLButtonElement = button(t('ui.out.copy'), () =>
-    copyText(utf8Decode(o.value), copy),
+    // What is on screen: decoding binary as text would copy replacement characters instead.
+    copyText(mode === 'hex' ? toHex(o.value, ' ') : utf8Decode(o.value), copy),
   );
   return h(
     'section',
