@@ -30,10 +30,10 @@ export function lettersOnly(text: string): string {
   return text.replace(/[^A-Za-z]/g, '').toUpperCase();
 }
 
-/** Key text -> letter values 0..25 (non-letters ignored); `error` is thrown when it has none. */
+/** Key text -> letter values 0..25 (accents folded, non-letters ignored); `error` is thrown when it has none. */
 export function parseLetterKey(key: string, error = T('error.keyLetters')): number[] {
   const out: number[] = [];
-  for (const ch of key) {
+  for (const ch of key.normalize('NFD')) {
     const i = letterIndex(ch);
     if (i >= 0) out.push(i);
   }

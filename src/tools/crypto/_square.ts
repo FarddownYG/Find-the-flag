@@ -78,7 +78,7 @@ export function keyedSquare(kind: SquareKind, key: string): string[] {
       out.push(s);
     }
   };
-  for (const ch of key) {
+  for (const ch of key.normalize('NFD')) {
     const f = foldSymbol(kind, ch);
     if (f) take(f.symbol);
   }
@@ -89,7 +89,7 @@ export function keyedSquare(kind: SquareKind, key: string): string[] {
 /** How many symbols of the key are usable (none: the square is the plain alphabet). */
 export function keySymbols(kind: SquareKind, key: string): string[] {
   const out: string[] = [];
-  for (const ch of key) {
+  for (const ch of key.normalize('NFD')) {
     const f = foldSymbol(kind, ch);
     if (f) out.push(f.symbol);
   }

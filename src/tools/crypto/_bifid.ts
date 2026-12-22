@@ -41,7 +41,7 @@ export function trifidGrid(extra: string, key: string): Grid {
       symbols.push(s);
     }
   };
-  for (const ch of key) {
+  for (const ch of key.normalize('NFD')) {
     const up = ch.toUpperCase();
     if ((up >= 'A' && up <= 'Z') || up === extra) take(up);
   }

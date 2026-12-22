@@ -155,7 +155,7 @@ export function parseKey(key: string, alphabet: HillAlphabet): ParsedKey | KeyPr
     return { matrix: chunk(values, n), n, form: 'numbers' };
   }
   const values: number[] = [];
-  for (const ch of key.toUpperCase()) {
+  for (const ch of key.normalize('NFD').toUpperCase()) {
     const i = alphabet.symbols.indexOf(ch);
     if (i >= 0 && !/\s/.test(ch)) values.push(i);
   }

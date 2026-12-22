@@ -21,7 +21,7 @@ export function buildSquare(cipher: Cipher, keyword: string): string {
   if (cipher === 'tap') return base;
   const seen = new Set<string>();
   let square = '';
-  for (const ch of (keyword + base).toUpperCase().replace(/J/g, 'I')) {
+  for (const ch of (keyword + base).normalize('NFD').toUpperCase().replace(/J/g, 'I')) {
     if (/[A-Z]/.test(ch) && !seen.has(ch)) {
       seen.add(ch);
       square += ch;
