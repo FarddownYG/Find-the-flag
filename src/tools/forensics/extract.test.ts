@@ -7,6 +7,7 @@ import { defaultOptions, getTool } from '../../core/registry';
 import { resultToText } from '../../core/result-text';
 import type { Output } from '../../core/types';
 import { buildTar, buildZip, noise } from './_fixtures';
+import { ENCRYPTED_ZIP, FOLDER_WITH_DATA } from './_realfiles';
 
 const tool = getTool('extract')!;
 
@@ -120,6 +121,22 @@ describe('Universal extractor tool', () => {
     expect(first(out).text).toContain('Nothing inside');
     expect(out.some((o) => o.type === 'table')).toBe(false);
     expect(out.some((o) => o.type === 'files')).toBe(false);
+  });
+
+  it('does not say "nothing inside" when something in there is locked', async () => {
+    const text = resultToText(await open(ENCRYPTED_ZIP));
+    expect(text).toContain('is encrypted');
+    expect(text).not.toContain('Nothing inside');
+  });
+
+  it('opens a folder entry with data and the beginning of a cut gzip', async () => {
+    expect(resultToText(await open(FOLDER_WITH_DATA))).toContain('FTF{in_a_directory}');
+    const text = Array.from({ length: 300 }, (_, i) => `line ${i * 7919}`).join('\n');
+    const gz = gzipSync(strToU8(`FTF{before_the_cut} ${text}`), { mtime: 0 });
+    const out = await open(gz.subarray(0, gz.length >> 1), {}, 'log.gz');
+    expect(resultToText(out)).toContain('FTF{before_the_cut}');
+    const row = part(out, 'table').rows.find((r) => r[0] === '· log.txt')!;
+    expect(row[4]).toBe('Candidate');
   });
 
   it('warns when the depth limit cuts the tree', async () => {

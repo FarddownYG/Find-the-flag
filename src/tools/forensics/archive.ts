@@ -16,6 +16,7 @@ import {
   utf8Encode,
 } from '../../lib/bytes';
 import { adler32, crc32, deflateScan, tarHeaderValid } from '../../lib/signatures';
+import { inflateCut } from './_pdf-filters';
 import { parseTar, tarModified, type TarEntry } from './_tar';
 import {
   describeExtra,
@@ -35,6 +36,8 @@ const T = toolT('archive');
 const MAX_DEPTH = 6;
 /** Total extracted bytes we are willing to hold (a zip bomb guard). */
 const MAX_TOTAL = MAX_OUTPUT;
+/** A zip bomb repeats one huge entry thousands of times: stop measuring after this many. */
+const MAX_TOO_BIG = 16;
 const MAX_PREVIEWS = 30;
 
 type Row = (string | number)[];
@@ -53,6 +56,8 @@ interface Acc {
   previews: { name: string; text: string }[];
   hints: string[];
   bytes: number;
+  /** Entries refused for their expanded size: finding that out means walking all of it. */
+  tooBig: number;
   stopped: boolean;
 }
 
@@ -180,6 +185,12 @@ function note(ctx: Ctx, prefix: string, level: Acc['notes'][number]['level'], ms
   });
 }
 
+function stopExtracting(ctx: Ctx): void {
+  if (ctx.acc.stopped) return;
+  ctx.acc.stopped = true;
+  note(ctx, '', 'warn', T('note.stopped', { size: formatSize(MAX_TOTAL) }));
+}
+
 /** Keep an extracted file: list it, preview text, and deal with archives inside it. */
 function addFile(
   ctx: Ctx,
@@ -190,10 +201,7 @@ function addFile(
 ): string | null {
   const acc = ctx.acc;
   if (acc.bytes + data.length > MAX_TOTAL) {
-    if (!acc.stopped) {
-      acc.stopped = true;
-      note(ctx, '', 'warn', T('note.stopped', { size: formatSize(MAX_TOTAL) }));
-    }
+    stopExtracting(ctx);
     return null;
   }
   acc.bytes += data.length;
@@ -314,8 +322,11 @@ function unpackZip(ctx: Ctx, b: Uint8Array, prefix: string, depth: number): Summ
     if (e.aes) enc = aesLabel(e);
     else if (e.encrypted) enc = 'ZipCrypto';
     let crcCell = e.dataStart < 0 && e.crc === 0 ? '-' : hex8(e.crc);
-    if (e.kind !== 'dir' && !acc.stopped) {
+    // A name ending in "/" is a folder to every unzip tool, but it can carry data all the same.
+    const isFolder = e.kind === 'dir' && e.csize === 0;
+    if (!isFolder && !acc.stopped) {
       const r = extractWith(b, e, ctx);
+      if (r.tooBig && ++acc.tooBig >= MAX_TOO_BIG) stopExtracting(ctx);
       if (r.problem) {
         notes.push(r.problem);
         if (e.aes) aes++;
@@ -331,6 +342,7 @@ function unpackZip(ctx: Ctx, b: Uint8Array, prefix: string, depth: number): Summ
     const ex = describeExtra(e.extra, e.extraJunk);
     if (ex) notes.push(T('row.extra', { fields: ex }));
     if (e.kind === 'symlink' && data) notes.push(T('row.linksTo', { target: utf8Decode(data) }));
+    if (data && data.length > 0 && e.kind === 'dir') notes.push(T('row.dirData'));
     acc.rows.push([
       `${shown}${e.kind === 'dir' && !shown.endsWith('/') ? '/' : ''}`,
       e.usize,
@@ -344,7 +356,8 @@ function unpackZip(ctx: Ctx, b: Uint8Array, prefix: string, depth: number): Summ
       e.comment,
       notes.join('; '),
     ]);
-    if (data && e.kind === 'file') addFile(ctx, `${prefix}${e.name}`, data, depth);
+    if (data && (e.kind === 'file' || (e.kind === 'dir' && data.length > 0)))
+      addFile(ctx, `${prefix}${e.name}`, data, depth);
   }
   for (const g of info.gaps.slice(0, 5)) {
     note(
@@ -457,10 +470,12 @@ interface GzipMember {
   crcOk: boolean;
   sizeOk: boolean;
   end: number;
+  /** The member breaks off before its end: `data` is only what comes before. */
+  cut?: boolean;
 }
 
 function readGzipMember(b: Uint8Array, s: number): GzipMember | null {
-  if (b[s] !== 0x1f || b[s + 1] !== 0x8b || b[s + 2] !== 8 || s + 18 > b.length) return null;
+  if (b[s] !== 0x1f || b[s + 1] !== 0x8b || b[s + 2] !== 8 || s + 10 > b.length) return null;
   const flg = b[s + 3]!;
   let p = s + 10;
   const zstr = () => {
@@ -474,8 +489,13 @@ function readGzipMember(b: Uint8Array, s: number): GzipMember | null {
   const name = flg & 8 ? zstr() : null;
   const comment = flg & 16 ? zstr() : null;
   if (flg & 2) p += 2;
+  const header = { name, comment, mtime: u32le(b, s + 4), os: b[s + 9]! };
   const scan = deflateScan(b, p);
-  if (!scan || scan.end + 8 > b.length) return null;
+  if (!scan || scan.end + 8 > b.length) {
+    // Like zcat: give what comes before the cut.
+    const data = inflateCut(b.subarray(p), MAX_TOTAL);
+    return data && { ...header, data, crcOk: false, sizeOk: false, end: b.length, cut: true };
+  }
   if (scan.size > MAX_TOTAL) {
     throw new ToolError(T('error.gzipTooBig', { size: formatSize(scan.size) }));
   }
@@ -486,10 +506,7 @@ function readGzipMember(b: Uint8Array, s: number): GzipMember | null {
     return null;
   }
   return {
-    name,
-    comment,
-    mtime: u32le(b, s + 4),
-    os: b[s + 9]!,
+    ...header,
     data,
     crcOk: crc32(data) === u32le(b, scan.end),
     sizeOk: data.length >>> 0 === u32le(b, scan.end + 4),
@@ -527,7 +544,9 @@ function unpackGzip(ctx: Ctx, b: Uint8Array, prefix: string, depth: number, name
     first.os === 255 ? T('value.unknown') : (GZIP_OS[first.os] ?? `OS ${first.os}`),
   ]);
   out.push([T('kv.size'), sizeText(p, data.length)]);
-  if (members.some((m) => !m.crcOk || !m.sizeOk)) {
+  if (members.some((m) => m.cut)) {
+    note(ctx, prefix, 'warn', T('problem.truncated'));
+  } else if (members.some((m) => !m.crcOk || !m.sizeOk)) {
     note(ctx, prefix, 'warn', T('note.gzipTrailer'));
   }
   if (b.length > p) {
@@ -751,7 +770,16 @@ export default defineTool({
     const ctx: Ctx = {
       passwords: passwordCandidates(password),
       recursive,
-      acc: { rows: [], files: [], notes: [], previews: [], hints: [], bytes: 0, stopped: false },
+      acc: {
+        rows: [],
+        files: [],
+        notes: [],
+        previews: [],
+        hints: [],
+        bytes: 0,
+        tooBig: 0,
+        stopped: false,
+      },
     };
     const label = name ? name.split(/[\\/]/).pop()! : 'data';
     const summary = unpackAny(ctx, bytes, '', 0, label);

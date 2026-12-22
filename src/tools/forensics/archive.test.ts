@@ -1,12 +1,21 @@
 import { readFileSync } from 'node:fs';
-import { gzipSync, strFromU8, strToU8, zlibSync } from 'fflate';
+import { Deflate, gzipSync, strFromU8, strToU8, zlibSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { ToolError } from '../../core/errors';
 import type { Output } from '../../core/types';
 import { concatBytes, indexOfBytes, u32le, utf8Encode } from '../../lib/bytes';
 import { crc32 } from '../../lib/signatures';
 import archive, { safeName, sniff } from './archive';
-import { COMMENTED_ZIP, ENCRYPTED_ZIP, GNU_TAR_GZ, PAX_TAR_GZ, STREAMED_ZIP } from './_realfiles';
+import {
+  COMMENTED_ZIP,
+  ENCRYPTED_ZIP,
+  FOLDER_WITH_DATA,
+  GNU_TAR_GZ,
+  PAX_TAR_GZ,
+  STORED_STREAM_CUT,
+  STREAMED_ZIP,
+  ZIP64_STREAM_CUT,
+} from './_realfiles';
 import { buildTar, buildZip, le, noise, tarEntry, type ZipEntrySpec } from './_fixtures';
 import { cp437Decode } from './_zip';
 import { zipCryptoEncrypt } from './_zipcrypto';
@@ -119,6 +128,89 @@ describe('archive: ZIPs made by real tools', () => {
     expect(bad.some((o) => o.type === 'files')).toBe(false);
     expect(notes(bad).join('\n')).toMatch(/Wrong password/);
   });
+
+  it('still accepts the right password when the central directory is lost', async () => {
+    const cd = indexOfBytes(ENCRYPTED_ZIP, [0x50, 0x4b, 0x01, 0x02]);
+    const out = await run(ENCRYPTED_ZIP.subarray(0, cd), { password: 'hunter2' });
+    expect(fileText(out, 'flag.txt')).toBe('flag{real_zip_tool}');
+  });
+
+  it('recovers every streamed entry without the central directory: zip64 and stored', async () => {
+    const z64 = await run(ZIP64_STREAM_CUT);
+    expect(fileText(z64, 'big64.txt')).toBe('FTF{zip64_stream}'.repeat(3));
+    expect(fileText(z64, 'two.txt')).toBe('FTF{zip64_stream2}'.repeat(3));
+    // zlib.crc32 of both contents in Python, and their sizes.
+    expect(rows(z64).map((r) => [r[1], r[4]])).toEqual([
+      [51, '4c6486f2 ok'],
+      [54, 'c0549a81 ok'],
+    ]);
+    const stored = await run(STORED_STREAM_CUT);
+    expect(fileText(stored, 's.txt')).toBe('FTF{descriptor_stored}');
+    expect(fileText(stored, 't.txt')).toBe('second FTF{descr2_stored}');
+  });
+
+  it('gives the data of an entry that is named like a folder', async () => {
+    const out = await run(FOLDER_WITH_DATA);
+    expect(fileText(out, 'secret')).toBe('FTF{in_a_directory}');
+    expect(rows(out)[0]![8]).toMatch(/carries data/);
+  });
+
+  it('opens pseudo-encrypted entries: the flag bit is set, the data is plain', async () => {
+    const zip = buildZip([{ name: 'a.txt', data: strToU8('FTF{not_really_encrypted}') }]).slice();
+    const local = indexOfBytes(zip, [0x50, 0x4b, 0x03, 0x04]);
+    const central = indexOfBytes(zip, [0x50, 0x4b, 0x01, 0x02]);
+    zip[local + 6]! |= 1;
+    zip[central + 8]! |= 1;
+    const out = await run(zip);
+    expect(fileText(out, 'a.txt')).toBe('FTF{not_really_encrypted}');
+    expect(rows(out)[0]![5]).toBe('no');
+    expect(rows(out)[0]![8]).toMatch(/marked as encrypted, but it is not/);
+    expect(notes(out)).toEqual([]);
+  });
+
+  it('gives the readable beginning of a cut GZIP or ZIP entry, as zcat does', async () => {
+    const text = Array.from({ length: 400 }, (_, i) => `line ${i} FTF{cut_${i}}`).join('\n');
+    const gz = gzipSync(strToU8(text));
+    const half = await run(gz.subarray(0, gz.length >> 1), {}, 'log.gz');
+    const got = fileText(half, 'log');
+    expect(got.length).toBeGreaterThan(text.length / 4);
+    expect(text.startsWith(got)).toBe(true);
+    expect(notes(half).join()).toMatch(/cut off/);
+    // Only the 8-byte trailer is missing: all of the text is there.
+    expect(fileText(await run(gz.subarray(0, -5), {}, 'log.gz'), 'log')).toBe(text);
+
+    const zip = buildZip([{ name: 'log.txt', data: strToU8(text) }]);
+    const cut = await run(zip.subarray(0, zip.length >> 1));
+    expect(text.startsWith(fileText(cut, 'log.txt'))).toBe(true);
+    expect(rows(cut)[0]![8]).toMatch(/cut off/);
+  });
+
+  it('gives up on a bomb of huge overlapping entries instead of measuring them all', async () => {
+    // 300 MiB of zeros in 300 KB, listed 200 times (the overlap trick of zblg.zip).
+    const parts: Uint8Array[] = [];
+    const deflater = new Deflate({ level: 9 }, (c) => parts.push(c));
+    const mib = new Uint8Array(1 << 20);
+    for (let i = 0; i < 300; i++) deflater.push(mib, i === 299);
+    const body = concatBytes(...parts);
+    const name = strToU8('a');
+    const local = concatBytes(
+      ...[le(0x04034b50, 4), le(20, 2), le(0, 2), le(8, 2), le(0, 4), le(1, 4)],
+      ...[le(body.length, 4), le(300 << 20, 4), le(1, 2), le(0, 2), name, body],
+    );
+    const central = concatBytes(
+      ...[le(0x02014b50, 4), le(20, 2), le(20, 2), le(0, 2), le(8, 2), le(0, 4), le(1, 4)],
+      ...[le(body.length, 4), le(300 << 20, 4), le(1, 2), new Uint8Array(16), name],
+    );
+    const dir = concatBytes(...Array.from({ length: 200 }, () => central));
+    const eocd = concatBytes(
+      ...[le(0x06054b50, 4), le(0, 4), le(200, 2), le(200, 2)],
+      ...[le(dir.length, 4), le(local.length, 4), le(0, 2)],
+    );
+    const out = await run(concatBytes(local, dir, eocd));
+    expect(rows(out)).toHaveLength(200);
+    expect(rows(out).filter((r) => /would expand/.test(String(r[8])))).toHaveLength(16);
+    expect(notes(out).join()).toMatch(/Stopped extracting/);
+  }, 30_000);
 
   it('reads comments, folders and sizes', async () => {
     const out = await run(COMMENTED_ZIP);
@@ -522,7 +614,8 @@ describe('archive: recognising and refusing', () => {
   });
 
   it('reports a damaged nested archive instead of failing everything', async () => {
-    const broken = gzipSync(strToU8('payload payload payload'), { mtime: 0 }).slice(0, 20);
+    // Damaged, not merely cut: 0xff starts a block of the reserved type 3 (RFC 1951, 3.2.3).
+    const broken = gzipSync(strToU8('payload payload payload'), { mtime: 0 }).fill(0xff, 10);
     const zip = buildZip([
       { name: 'ok.txt', data: strToU8('fine') },
       { name: 'bad.gz', data: broken, method: 0 },

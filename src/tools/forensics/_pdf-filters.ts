@@ -196,6 +196,16 @@ export function inflateTolerant(data: Uint8Array, limit: number): Step {
   return first ?? raw;
 }
 
+/**
+ * The beginning of a bare deflate stream that was cut short (a ZIP entry, a gzip member), or null
+ * when nothing can be read or the data is damaged rather than cut.
+ */
+export function inflateCut(data: Uint8Array, limit: number): Uint8Array | null {
+  const step = inflateRun(data, (cb) => new Inflate((c) => cb(c)), limit);
+  const cut = step.error === null || step.error === 'unexpected EOF';
+  return cut && step.data.length > 0 ? step.data : null;
+}
+
 // ---------- LZW (7.4.4.2) ----------
 
 export function lzwDecode(data: Uint8Array, earlyChange: number, limit: number): Step {

@@ -7,6 +7,7 @@ import { inflateSync } from 'fflate';
 import { toolT } from '../../i18n/tool-text';
 import { isValidUtf8, u16le, u32le, utf8Decode } from '../../lib/bytes';
 import { crc32, deflateScan } from '../../lib/signatures';
+import { inflateCut } from './_pdf-filters';
 import { checkByteMatches, zipCryptoDecrypt, ZIPCRYPTO_HEADER } from './_zipcrypto';
 
 const T = toolT('archive');
@@ -16,6 +17,7 @@ const CENTRAL = 0x02014b50;
 const EOCD = 0x06054b50;
 const EOCD64 = 0x06064b50;
 const LOCATOR64 = 0x07064b50;
+const DESCRIPTOR = 0x08074b50;
 
 /** The most one entry (or all entries together) may expand to. */
 export const MAX_OUTPUT = 256 * 1024 * 1024;
@@ -232,6 +234,8 @@ function findEocd(b: Uint8Array): Eocd | null {
 interface Local {
   flags: number;
   method: number;
+  dosTime: number;
+  dosDate: number;
   nameLen: number;
   name: Uint8Array;
   dataStart: number;
@@ -249,6 +253,8 @@ function readLocal(b: Uint8Array, p: number): Local | null {
   return {
     flags: u16le(b, p + 6),
     method: u16le(b, p + 8),
+    dosTime: u16le(b, p + 10),
+    dosDate: u16le(b, p + 12),
     nameLen,
     name: b.subarray(p + 30, p + 30 + nameLen),
     dataStart: p + 30 + nameLen + extraLen,
@@ -405,6 +411,40 @@ function readCentral(b: Uint8Array, e: Eocd, base: number): ZipEntry[] {
   return out;
 }
 
+interface Descriptor {
+  crc: number;
+  csize: number;
+  usize: number;
+  /** Offset just after the record. */
+  end: number;
+}
+
+/** The data descriptor at `p`: CRC and sizes (4 or 8 bytes each), signature optional. */
+function readDescriptor(b: Uint8Array, p: number, csize: number): Descriptor | null {
+  const o = has(b, p, 4) && u32le(b, p) === DESCRIPTOR ? p + 4 : p;
+  // The high half of an 8-byte size reads as an uncompressed size of 0: only an empty entry has
+  // that, and the next record ("PK") or the end of the data then follows at once.
+  const short = o + 12 >= b.length || u32le(b, o + 8) !== 0 || u16le(b, o + 12) === 0x4b50;
+  if (has(b, o, 12) && u32le(b, o + 4) === csize && short) {
+    return { crc: u32le(b, o), csize, usize: u32le(b, o + 8), end: o + 12 };
+  }
+  if (has(b, o, 20) && u64le(b, o + 4) === csize) {
+    return { crc: u32le(b, o), csize, usize: u64le(b, o + 12), end: o + 20 };
+  }
+  return null;
+}
+
+/** The first signed data descriptor after `from` whose size field equals the distance to it. */
+function findDescriptor(b: Uint8Array, from: number): Descriptor | null {
+  for (let p = b.indexOf(0x50, from); p >= 0; p = b.indexOf(0x50, p + 1)) {
+    if (!has(b, p, 16)) return null;
+    if (u32le(b, p) !== DESCRIPTOR) continue;
+    const d = readDescriptor(b, p, p - from);
+    if (d) return d;
+  }
+  return null;
+}
+
 /** No usable central directory: rebuild the list by walking local headers from `from`. */
 function recoverLocal(b: Uint8Array, from: number): ZipEntry[] {
   const out: ZipEntry[] = [];
@@ -412,38 +452,49 @@ function recoverLocal(b: Uint8Array, from: number): ZipEntry[] {
   while (has(b, p, 30) && u32le(b, p) === LOCAL) {
     const l = readLocal(b, p);
     if (!l) break;
-    let csize = l.csize;
-    const stream = (l.flags & 8) !== 0 && csize === 0;
-    if (stream) {
-      // Sizes unknown (data descriptor): a deflate stream tells where it ends.
-      const scan = l.method === 8 ? deflateScan(b, l.dataStart) : null;
-      if (!scan) {
-        out.push(build(localToRaw(l, p, 0), [T('zip.notRecovered')]));
+    const v = { usize: l.usize, csize: l.csize, lhOffset: 0 };
+    applyZip64(l.extra, v);
+    let next: number;
+    if ((l.flags & 8) !== 0 && v.csize === 0) {
+      // Sizes unknown (data descriptor): a deflate stream tells where it ends; for other data
+      // the descriptor is recognised by its own size field.
+      const scan = l.method === 8 && !(l.flags & 1) ? deflateScan(b, l.dataStart) : null;
+      const d = scan
+        ? readDescriptor(b, scan.end, scan.end - l.dataStart)
+        : findDescriptor(b, l.dataStart);
+      if (d) {
+        l.crc = d.crc;
+        v.usize = d.usize;
+      }
+      if (d ?? scan) {
+        v.csize = d ? d.csize : scan!.end - l.dataStart;
+      } else if (l.method === 8 && !(l.flags & 1)) {
+        v.csize = b.length - l.dataStart; // cut inside the stream: its beginning still inflates
+      } else {
+        out.push(build(localToRaw(l, p, v), [T('zip.notRecovered')]));
         break;
       }
-      csize = scan.end - l.dataStart;
+      next = d ? d.end : l.dataStart + v.csize;
+    } else {
+      next = l.dataStart + v.csize;
+      if (l.flags & 8) next = readDescriptor(b, next, v.csize)?.end ?? next;
     }
-    const entry = build(localToRaw(l, p, csize), [T('zip.recovered')]);
-    out.push(entry);
-    p = l.dataStart + csize;
-    if (l.flags & 8) {
-      // Skip the data descriptor: 12 bytes, or 16 with its signature.
-      p += u32le(b, p) === 0x08074b50 ? 16 : 12;
-    }
+    out.push(build(localToRaw(l, p, v), [T('zip.recovered')]));
+    p = next;
   }
   return out;
 }
 
-function localToRaw(l: Local, p: number, csize: number) {
+function localToRaw(l: Local, p: number, v: { csize: number; usize: number }) {
   return {
     nameRaw: l.name,
     flags: l.flags,
     method: l.method,
-    dosTime: 0,
-    dosDate: 0,
+    dosTime: l.dosTime,
+    dosDate: l.dosDate,
     crc: l.crc,
-    csize,
-    usize: l.usize,
+    csize: v.csize,
+    usize: v.usize,
     lhOffset: p,
     dataStart: l.dataStart,
     comment: new Uint8Array(0),
@@ -486,6 +537,32 @@ function findGaps(entries: ZipEntry[], e: Eocd): Gap[] {
   return gaps;
 }
 
+/**
+ * "Pseudo-encryption": the encryption bit is set on data that is not encrypted (a header edited
+ * by hand, a classic puzzle). Real ZipCrypto data is 12 bytes longer and never has this CRC-32,
+ * so when the plain reading checks out, no password is needed.
+ */
+function clearFakeEncryption(b: Uint8Array, entries: ZipEntry[]): void {
+  for (const e of entries) {
+    if (!e.encrypted || e.aes || e.dataStart < 0 || e.usize === 0 || e.usize > MAX_OUTPUT) continue;
+    const raw = b.subarray(e.dataStart, e.dataStart + e.csize);
+    if (raw.length < e.csize) continue;
+    let data: Uint8Array | null = null;
+    if (e.method === 0 && e.csize === e.usize) data = raw;
+    if (e.method === 8 && deflateScan(raw, 0)?.size === e.usize) {
+      try {
+        data = inflateSync(raw);
+      } catch {
+        data = null;
+      }
+    }
+    if (data && crc32(data) === e.crc) {
+      e.encrypted = false;
+      e.notes.push(T('zip.fakeEncryption'));
+    }
+  }
+}
+
 /** Parse a ZIP anywhere in the input: plain, with data before it, or damaged. Null if none. */
 export function parseZip(b: Uint8Array): ZipInfo | null {
   const eocd = findEocd(b);
@@ -512,6 +589,7 @@ export function parseZip(b: Uint8Array): ZipInfo | null {
         }
       }
     }
+    clearFakeEncryption(b, entries);
     let start = Infinity;
     for (const x of entries) if (x.dataStart >= 0) start = Math.min(start, x.lhOffset);
     return {
@@ -529,6 +607,7 @@ export function parseZip(b: Uint8Array): ZipInfo | null {
     if (b[p] === 0x50 && u32le(b, p) === LOCAL && readLocal(b, p)) {
       const entries = recoverLocal(b, p);
       if (entries.length === 0) return null;
+      clearFakeEncryption(b, entries);
       const last = entries[entries.length - 1]!;
       return {
         entries,
@@ -569,6 +648,8 @@ export interface Extracted {
   /** CRC-32 of the extracted data matches the header (null if it could not be checked). */
   crcOk: boolean | null;
   decrypted: boolean;
+  /** Refused because of its expanded size (a zip bomb, usually). */
+  tooBig?: boolean;
 }
 
 const fail = (problem: string): Extracted => ({
@@ -617,9 +698,14 @@ export function extractZipEntry(
         : T('problem.corrupt');
     // Walk the stream first: it is cheap, and tells the unpacked size before any memory is spent.
     const scan = deflateScan(raw, 0);
-    if (!scan) return fail(problem);
+    if (!scan) {
+      // The stream stops before its end (not a wrong password): what comes first is readable.
+      const part = decrypted ? null : inflateCut(raw, MAX_OUTPUT);
+      if (!part) return fail(problem);
+      return { data: part, problem: null, note: T('problem.truncated'), crcOk: false, decrypted };
+    }
     if (scan.size > MAX_OUTPUT) {
-      return fail(T('problem.tooBig', { count: scan.size }));
+      return { ...fail(T('problem.tooBig', { count: scan.size })), tooBig: true };
     }
     try {
       data = inflateSync(raw.subarray(0, scan.end));

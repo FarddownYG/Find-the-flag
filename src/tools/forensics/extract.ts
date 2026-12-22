@@ -242,7 +242,8 @@ export default defineTool({
       });
     } else if (rest.length > 0) {
       out.push({ type: 'note', level: 'info', text: T('note.noFlags') });
-    } else {
+    } else if (result.notes.length === 0) {
+      // With notes (encrypted entries, a zip bomb...) there is something inside: they say what.
       out.push({
         type: 'note',
         level: 'info',

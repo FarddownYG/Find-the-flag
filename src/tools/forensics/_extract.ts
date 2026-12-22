@@ -106,6 +106,8 @@ const MAX_WORK = 1024 * 1024 * 1024;
 const FLAG_SCAN = 8 * 1024 * 1024;
 const MAX_DECODED_PER_NODE = 4;
 const MAX_FRAMES = 256;
+/** Entries over the budget measured in one archive before the rest is left alone. */
+const MAX_TOO_BIG = 16;
 const MIN_TEXT_CHUNK = 4;
 /** Decoding steps a text may need before it turns into something readable (hex > base64 > text). */
 const LOOKAHEAD = 2;
@@ -275,15 +277,19 @@ function unwrapName(name: string, data: Uint8Array): string {
 
 // ---------- inflate with a ceiling ----------
 
-/** gzip or zlib with an output ceiling: `overflow` when the data would be larger than `cap`. */
+/**
+ * gzip or zlib with an output ceiling: `overflow` when the data would be larger than `cap`,
+ * `cut` when the stream breaks off and `data` is only its beginning.
+ */
 function inflateBounded(
   b: Uint8Array,
   kind: 'gzip' | 'zlib',
   cap: number,
-): { data: Uint8Array | null; overflow: boolean } {
+): { data: Uint8Array | null; overflow: boolean; cut: boolean } {
   const parts: Uint8Array[] = [];
   let total = 0;
   let overflow = false;
+  let cut = false;
   const onData = (chunk: Uint8Array) => {
     total += chunk.length;
     if (total > cap) {
@@ -295,11 +301,14 @@ function inflateBounded(
   try {
     const z = kind === 'gzip' ? new Gunzip(onData) : new Unzlib(onData);
     const step = 1 << 14;
-    for (let i = 0; i < b.length; i += step) z.push(b.subarray(i, i + step), i + step >= b.length);
+    for (let i = 0; i < b.length; i += step) z.push(b.subarray(i, i + step));
+    // fflate throws away the output of a push that fails: the end is checked on its own.
+    z.push(new Uint8Array(0), true);
   } catch {
-    return { data: null, overflow };
+    if (overflow) return { data: null, overflow, cut };
+    cut = true;
   }
-  return { data: total > 0 ? concatBytes(...parts) : null, overflow: false };
+  return { data: total > 0 ? concatBytes(...parts) : null, overflow: false, cut };
 }
 
 // ---------- structural parsers ----------
@@ -308,8 +317,10 @@ function zipChildren(st: State, node: Node): void {
   const b = node.bytes;
   const info = parseZip(b);
   if (!info) return;
+  let tooBig = 0;
   for (const e of info.entries) {
-    if (e.kind !== 'file') continue;
+    // A name ending in "/" can carry data all the same: a hiding place, since unzip skips it.
+    if (e.kind === 'symlink' || (e.kind === 'dir' && e.csize === 0)) continue;
     if (st.nodes >= st.maxNodes) {
       stop(st, 'nodes', node.path);
       return;
@@ -324,9 +335,10 @@ function zipChildren(st: State, node: Node): void {
       // The real expanded size comes from walking the stream, not from the header (which lies).
       const raw = b.subarray(e.dataStart, Math.min(b.length, e.dataStart + e.csize));
       const scan = deflateScan(raw, 0);
-      if (!scan) continue;
-      if (scan.size > remaining(st)) {
-        stop(st, 'bytes', `${node.path}/${name}`);
+      if (scan && scan.size > remaining(st)) {
+        stop(st, 'bytes', node.path);
+        // Measuring an entry means walking all of it: a bomb with thousands of them stops here.
+        if (++tooBig >= MAX_TOO_BIG) return;
         continue;
       }
     }
@@ -352,7 +364,7 @@ function tarChildren(st: State, node: Node): void {
 function gzipChildren(st: State, node: Node): void {
   const r = inflateBounded(node.bytes, 'gzip', remaining(st));
   if (r.overflow) stop(st, 'bytes', node.path);
-  if (r.data) add(st, node, 'container', unwrapName(node.name, r.data), r.data, 'inflate', true);
+  if (r.data) add(st, node, 'container', unwrapName(node.name, r.data), r.data, 'inflate', !r.cut);
 }
 
 function zlibChildren(st: State, node: Node): void {
