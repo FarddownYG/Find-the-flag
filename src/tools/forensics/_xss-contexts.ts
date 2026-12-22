@@ -41,22 +41,19 @@ export interface Occurrence {
   /** A short slice of the input around the marker, for display. */
   snippet: string;
   escaping: Escaping;
+  /** In an event handler: the JavaScript string the marker is in, if any. */
+  quote?: Special;
 }
 
-const URL_ATTRS = new Set([
-  'href',
-  'src',
-  'action',
-  'formaction',
-  'data',
-  'poster',
-  'xlink:href',
-  'background',
-  'cite',
-  'longdesc',
-  'srcset',
-  'usemap',
-]);
+/** Where a javascript: URL runs, per attribute. An <img src> or a <link href> never runs one. */
+const URL_SINKS: Record<string, readonly string[]> = {
+  href: ['a', 'area', 'base'],
+  'xlink:href': ['a'],
+  src: ['iframe', 'frame', 'embed'],
+  action: ['form'],
+  formaction: ['button', 'input'],
+  data: ['object'],
+};
 
 type TagState = 'between' | 'name' | 'preval' | 'unquoted' | 'quoted';
 
@@ -70,13 +67,15 @@ interface Scan {
   attr: string;
   /** For 'tag': the tag name. */
   tag: string;
+  /** For 'tag' in a value: where that value starts. */
+  valueAt: number;
 }
 
 const isNameChar = (c: string) => /[A-Za-z0-9:_-]/.test(c);
 
 /** Left-to-right scan to find the state exactly at `at`. */
 function scanTo(s: string, at: number): Scan {
-  const st: Scan = { region: 'text', quote: '', inValue: false, attr: '', tag: '' };
+  const st: Scan = { region: 'text', quote: '', inValue: false, attr: '', tag: '', valueAt: 0 };
   let tagState: TagState = 'between';
   let attrName = '';
   let i = 0;
@@ -143,7 +142,12 @@ function scanTo(s: string, at: number): Scan {
       if (c === '"' || c === "'") {
         st.quote = c;
         tagState = 'quoted';
-      } else tagState = 'unquoted';
+        st.valueAt = i + 1;
+      } else {
+        tagState = 'unquoted';
+        st.quote = '';
+        st.valueAt = i;
+      }
       i++;
       continue;
     }
@@ -155,7 +159,9 @@ function scanTo(s: string, at: number): Scan {
     }
     if (c === '=') {
       tagState = 'preval';
+      st.quote = '';
       i++;
+      st.valueAt = i;
       continue;
     }
     if (c === '"' || c === "'") {
@@ -185,15 +191,25 @@ function closeTag(st: Scan): void {
 }
 
 /** Narrow a tag-region scan and a script-region scan to a precise XssContext. */
-function refine(s: string, at: number, st: Scan): { context: XssContext; attr?: string } {
+function refine(
+  s: string,
+  at: number,
+  st: Scan,
+): { context: XssContext; attr?: string; quote?: Special } {
   if (st.region === 'comment') return { context: 'comment' };
   if (st.region === 'style') return { context: 'css' };
   if (st.region === 'script') return { context: scriptStringState(s, at) };
   if (st.region === 'tag') {
     if (st.inValue) {
       const attr = st.attr;
-      if (/^on/.test(attr)) return { context: 'event-handler', attr };
-      if (URL_ATTRS.has(attr)) return { context: 'url', attr };
+      if (/^on/.test(attr)) {
+        const quote = QUOTE_OF[stringState(s, st.valueAt, at)];
+        return { context: 'event-handler', attr, quote };
+      }
+      // The scheme can only be chosen when the reflection starts the URL.
+      if (URL_SINKS[attr]?.includes(st.tag) && !s.slice(st.valueAt, at).trim()) {
+        return { context: 'url', attr };
+      }
       if (attr === 'style') return { context: 'css', attr };
       if (st.quote === '"') return { context: 'attr-double', attr };
       if (st.quote === "'") return { context: 'attr-single', attr };
@@ -210,7 +226,11 @@ function scriptStringState(s: string, at: number): XssContext {
   const before = s.slice(0, at).toLowerCase();
   const open = before.lastIndexOf('<script');
   const gt = open === -1 ? -1 : s.indexOf('>', open);
-  const start = gt === -1 ? 0 : gt + 1;
+  return stringState(s, gt === -1 ? 0 : gt + 1, at);
+}
+
+/** The string literal open at `at`, reading JavaScript from `start`. */
+function stringState(s: string, start: number, at: number): XssContext {
   let quote: '"' | "'" | '`' | '' = '';
   for (let i = start; i < at; i++) {
     const c = s[i]!;
@@ -239,32 +259,106 @@ function scriptStringState(s: string, at: number): XssContext {
   return 'js';
 }
 
-const ENTITY: Record<Special, RegExp> = {
-  '<': /&lt;|&#0*60;|&#x0*3c;/i,
-  '>': /&gt;|&#0*62;|&#x0*3e;/i,
-  '"': /&quot;|&#0*34;|&#x0*22;|\\"/i,
-  "'": /&#0*39;|&#x0*27;|&apos;|\\'/i,
-  '`': /&#0*96;|&#x0*60;|\\`/i,
+const QUOTE_OF: Partial<Record<XssContext, Special>> = {
+  'js-string-double': '"',
+  'js-string-single': "'",
+  'js-string-template': '`',
 };
 
-const reEscape = (c: string) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+type How = 'raw' | 'entity' | 'backslash' | 'escape';
+interface ProbeChar {
+  ch: Special;
+  how: How;
+  /** Where the page continues after this character. */
+  end: number;
+}
 
-/** Read how the probe characters came back in the text right after the marker. */
-export function analyzeEscaping(trailing: string): Escaping {
+/** One probe character, in any of the forms a page sends it back. */
+const PROBE: { how: How; re: RegExp }[] = [
+  { how: 'raw', re: /[<>"'`]/y },
+  { how: 'backslash', re: /\\+["'`]/y },
+  { how: 'entity', re: /&(?:lt|gt|quot|apos|#0*(?:34|39|60|62|96)|#x0*(?:22|27|3c|3e|60));/iy },
+  { how: 'escape', re: /(?:%|\\x|\\u00)(?:22|27|3c|3e|60)/iy },
+];
+const NAMED: Record<string, Special> = { lt: '<', gt: '>', quot: '"', apos: "'" };
+
+function decodeProbe(how: How, text: string): Special {
+  if (how === 'raw' || how === 'backslash') return text.at(-1) as Special;
+  const named = /^&([a-z]+);$/i.exec(text);
+  if (named) return NAMED[named[1]!.toLowerCase()]!;
+  const decimal = /^&#(\d+);$/.exec(text);
+  const code = decimal
+    ? Number(decimal[1])
+    : parseInt(/([0-9a-f]{2});?$/i.exec(text)?.[1] ?? '', 16);
+  return String.fromCharCode(code) as Special;
+}
+
+/** The unbroken run of probe characters right after the marker. */
+function readProbe(s: string): ProbeChar[] {
+  const out: ProbeChar[] = [];
+  let at = 0;
+  for (;;) {
+    let hit: ProbeChar | null = null;
+    for (const { how, re } of PROBE) {
+      re.lastIndex = at;
+      const m = re.exec(s);
+      if (!m) continue;
+      hit = { ch: decodeProbe(how, m[0]), how, end: re.lastIndex };
+      break;
+    }
+    if (!hit) return out;
+    out.push(hit);
+    at = hit.end;
+  }
+}
+
+const IN_SCRIPT = new Set<XssContext>([
+  'js-string-double',
+  'js-string-single',
+  'js-string-template',
+]);
+
+/**
+ * Read how the probe characters came back in the text right after the marker. What the page itself
+ * writes there (the quote that closes the value, the next tag) is not the probe: with the context
+ * known, it is left out, so an escaped or absent probe never passes for a raw one.
+ */
+export function analyzeEscaping(trailing: string, context?: XssContext, quote?: Special): Escaping {
+  const probe = readProbe(trailing);
+  const delimiter = quote ?? (context && breakoutChar(context));
+  if (delimiter && delimiter !== '<') {
+    const last = probe.findLastIndex((p) => p.ch === delimiter && p.how === 'raw');
+    const after = last === -1 ? '' : trailing.slice(probe[last]!.end);
+    const closes =
+      IN_SCRIPT.has(context!) || quote
+        ? /^\s*(?:$|[;,)\]}+:?.&|="]|<\/script)/i
+        : /^(?:\s*(?:$|\/?>)|\s+[^\s"'<>/=]+(?:[\s=>]|$))/;
+    if (last !== -1 && closes.test(after)) probe.splice(last);
+  }
   const raw: Special[] = [];
   const encoded: Special[] = [];
   for (const ch of SPECIAL) {
-    // Raw = the bare character somewhere it is NOT backslash-escaped (so `\"` does not count).
-    const bare = new RegExp(`(^|[^\\\\])${reEscape(ch)}`).test(trailing);
-    const enc = ENTITY[ch].test(trailing);
-    if (bare) raw.push(ch);
-    else if (enc) encoded.push(ch);
+    const seen = probe.filter(
+      (p) =>
+        p.ch === ch &&
+        // "<" that opens a tag is the page going on, not a lone probe character.
+        !(context && ch === '<' && p.how === 'raw' && /^[a-z/!]/i.test(trailing.slice(p.end))),
+    );
+    // A backslash means nothing to HTML: \" still closes a double-quoted attribute. And in an
+    // event handler the browser decodes &#39; before it reads the JavaScript: it stops nothing.
+    const isRaw = (p: ProbeChar) =>
+      p.how === 'raw' ||
+      (p.how === 'entity' && quote !== undefined) ||
+      (p.how === 'backslash' && context !== undefined && !IN_SCRIPT.has(context) && !quote);
+    if (seen.some(isRaw)) raw.push(ch);
+    else if (seen.length) encoded.push(ch);
   }
   return { raw, encoded };
 }
 
 const SNIPPET_BEFORE = 40;
 const SNIPPET_AFTER = 40;
+const PROBE_AFTER = 200;
 
 /** Every reflection of `marker`, classified, with the escaping of the probe that follows it. */
 export function detectContexts(input: string, marker: string): Occurrence[] {
@@ -275,13 +369,20 @@ export function detectContexts(input: string, marker: string): Occurrence[] {
     const at = input.indexOf(marker, from);
     if (at === -1) break;
     const st = scanTo(input, at);
-    const { context, attr } = refine(input, at, st);
-    const after = input.slice(at + marker.length, at + marker.length + 32);
+    const { context, attr, quote } = refine(input, at, st);
+    const after = input.slice(at + marker.length, at + marker.length + PROBE_AFTER);
     const snippet = input
       .slice(Math.max(0, at - SNIPPET_BEFORE), at + marker.length + SNIPPET_AFTER)
       .replace(/\s+/g, ' ')
       .trim();
-    out.push({ index: at, context, attr, snippet, escaping: analyzeEscaping(after) });
+    out.push({
+      index: at,
+      context,
+      attr,
+      snippet,
+      quote,
+      escaping: analyzeEscaping(after, context, quote),
+    });
     from = at + marker.length;
     if (out.length >= 200) break;
   }
@@ -301,8 +402,6 @@ export function breakoutChar(context: XssContext): Special | null {
       return '`';
     case 'html':
     case 'comment':
-    case 'tag':
-    case 'attr-unquoted':
       return '<';
     default:
       return null;

@@ -2,7 +2,7 @@ import { defineTool, select, text } from '../../core/define';
 import type { Output } from '../../core/types';
 import { toolT } from '../../i18n/tool-text';
 import { breakoutChar, detectContexts, type Occurrence, type XssContext } from './_xss-contexts';
-import { buildExfil, generatePayloads, SANDBOX_DEMO, type Bypass } from './_xss-payloads';
+import { buildExfil, generatePayloads, inPage, SANDBOX_DEMO, type Bypass } from './_xss-payloads';
 
 const T = toolT('xss-workshop');
 
@@ -44,14 +44,23 @@ function contextMode(input: string, marker: string): Output[] {
 
 /** Plain-language read on whether the probe can break out of its context. */
 function verdict(o: Occurrence): string {
-  if (o.context === 'event-handler') return T('verdict.eventHandler');
+  if (o.context === 'event-handler' && !o.quote) return T('verdict.eventHandler');
   if (o.context === 'js') return T('verdict.directJs');
   if (o.context === 'url') return T('verdict.url');
-  const ch = breakoutChar(o.context);
+  // A space is enough: the next word is a new attribute, whatever happens to quotes and tags.
+  if (o.context === 'attr-unquoted' || o.context === 'tag') {
+    return T('verdict.breakoutUntested', { char: '␠' });
+  }
+  const ch = o.quote ?? breakoutChar(o.context);
   if (!ch) return T('verdict.review');
-  return o.escaping.raw.includes(ch)
+  const { raw, encoded } = o.escaping;
+  // "</script>" ends the script even in the middle of a string, whatever happens to the quote.
+  if (/^js-string/.test(o.context) && !raw.includes(ch) && raw.includes('<')) {
+    return T('verdict.breakoutYes', { char: '<' });
+  }
+  return raw.includes(ch)
     ? T('verdict.breakoutYes', { char: ch })
-    : o.escaping.encoded.includes(ch)
+    : encoded.includes(ch)
       ? T('verdict.breakoutNo', { char: ch })
       : T('verdict.breakoutUntested', { char: ch });
 }
@@ -82,8 +91,8 @@ function payloadsMode(input: string, context: string, marker: string): Output[] 
       actions: [
         {
           label: T('action.sandbox'),
-          options: {},
-          open: { tool: 'xss-workshop', text: payloads[0]!.payload },
+          options: { mode: 'sandbox' },
+          open: { tool: 'xss-workshop', text: inPage(ctx, payloads[0]!.payload) },
         },
       ],
     },
@@ -108,7 +117,7 @@ function exfilMode(collector: string): Output[] {
       actions: [
         {
           label: T('action.sandbox'),
-          options: {},
+          options: { mode: 'sandbox' },
           open: { tool: 'xss-workshop', text: forms[0]!.payload },
         },
       ],
