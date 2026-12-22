@@ -77,10 +77,12 @@ const ENC: Record<string, EncSpec> = {
   RC4: { enc: 'RC4_128', keyLen: 16, fixedIvLen: 0, blockLen: 0, aead: false },
   G128: { enc: 'AES_128_GCM', keyLen: 16, fixedIvLen: 4, blockLen: 0, aead: true },
   G256: { enc: 'AES_256_GCM', keyLen: 32, fixedIvLen: 4, blockLen: 0, aead: true },
+  C20: { enc: 'CHACHA20_POLY1305', keyLen: 32, fixedIvLen: 12, blockLen: 0, aead: true },
 };
 const MAC: Record<string, MacSpec> = {
   SHA: { mac: 'SHA', macKeyLen: 20, prf: 'legacy' },
   SHA256: { mac: 'SHA256', macKeyLen: 32, prf: 'sha256' },
+  SHA384: { mac: 'SHA384', macKeyLen: 48, prf: 'sha384' },
   MD5: { mac: 'MD5', macKeyLen: 16, prf: 'legacy' },
   AEAD256: { mac: '', macKeyLen: 0, prf: 'sha256' },
   AEAD384: { mac: '', macKeyLen: 0, prf: 'sha384' },
@@ -107,6 +109,20 @@ const SUITES: [number, string, string, string][] = [
   [0xc014, 'TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA', 'A256', 'SHA'],
   [0xc02f, 'TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256', 'G128', 'AEAD256'],
   [0xc030, 'TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384', 'G256', 'AEAD384'],
+  [0x0016, 'TLS_DHE_RSA_WITH_3DES_EDE_CBC_SHA', 'D3', 'SHA'],
+  [0xc008, 'TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA', 'D3', 'SHA'],
+  [0xc012, 'TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA', 'D3', 'SHA'],
+  [0xc009, 'TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA', 'A128', 'SHA'],
+  [0xc00a, 'TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA', 'A256', 'SHA'],
+  [0xc023, 'TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256', 'A128', 'SHA256'],
+  [0xc024, 'TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384', 'A256', 'SHA384'],
+  [0xc027, 'TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256', 'A128', 'SHA256'],
+  [0xc028, 'TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384', 'A256', 'SHA384'],
+  [0xc02b, 'TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256', 'G128', 'AEAD256'],
+  [0xc02c, 'TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384', 'G256', 'AEAD384'],
+  [0xcca8, 'TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256', 'C20', 'AEAD256'],
+  [0xcca9, 'TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256', 'C20', 'AEAD256'],
+  [0xccaa, 'TLS_DHE_RSA_WITH_CHACHA20_POLY1305_SHA256', 'C20', 'AEAD256'],
 ];
 
 function kxFromName(name: string): KeyExchange {
@@ -352,7 +368,10 @@ function parseServerHello(body: Uint8Array, hs: TlsHandshake, warnings: string[]
   hs.version = ver;
   hs.serverRandom = random.slice();
   hs.sessionId = sid.slice();
-  hs.cipherSuite = lookupCipherSuite(suite);
+  const known = lookupCipherSuite(suite);
+  // RFC 5246 5: TLS 1.2 uses the SHA-256 PRF, also with the older SHA-1 and MD5 suites.
+  hs.cipherSuite =
+    known && ver === 0x0303 && known.prfHash === 'legacy' ? { ...known, prfHash: 'sha256' } : known;
   if (!hs.cipherSuite)
     warnings.push(`unknown cipher suite 0x${suite.toString(16).padStart(4, '0')}`);
 }

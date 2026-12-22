@@ -1,4 +1,5 @@
 import { cbc, gcm } from '@noble/ciphers/aes.js';
+import { chacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { TripleDes } from '../crypto/_des';
 import { cbcCrypt } from '../crypto/_modes';
 import { bytesToLong, longToBytes, modPow } from '../crypto/_bigint';
@@ -125,7 +126,8 @@ function checkCommon(parse: TlsParse): TlsDecryptResult | null {
   const suite = hs.cipherSuite;
   if (!suite) return fail('suite inconnue');
   if (suite.aead) {
-    if (!/^AES_(128|256)_GCM$/.test(suite.enc)) return fail('chiffre AEAD non géré');
+    if (!/^(AES_(128|256)_GCM|CHACHA20_POLY1305)$/.test(suite.enc))
+      return fail('chiffre AEAD non géré');
     if (hs.version !== 0x0303) return fail('AEAD exige TLS 1.2');
   } else if (!/^(AES_(128|256)|3DES_EDE)_CBC$/.test(suite.enc)) return fail('chiffre non géré');
   if (!hs.clientRandom || !hs.serverRandom)
@@ -202,7 +204,7 @@ async function decryptWithMaster(
   const cr = hs.clientRandom!;
   const sr = hs.serverRandom!;
   const exts = serverHelloExtensions(clearHandshake(parse, 1).find((m) => m.type === 2)?.raw);
-  if (suite.aead) return decryptGcm(parse, masterSecret);
+  if (suite.aead) return decryptAead(parse, masterSecret);
   const etm = exts.has(0x16);
   const { macKeyLen, keyLen, blockLen } = suite;
   const implicitIv = hs.version === 0x0301;
@@ -263,11 +265,16 @@ async function decryptWithMaster(
   return { ok: true, masterSecret, records, c2sPlain: byDir(0), s2cPlain: byDir(1) };
 }
 
-/** TLS 1.2 AES-GCM (RFC 5288): key_block = write keys + implicit IVs, 8-byte explicit nonce leads each fragment. */
-async function decryptGcm(parse: TlsParse, masterSecret: Uint8Array): Promise<TlsDecryptResult> {
+/**
+ * TLS 1.2 AEAD suites. AES-GCM (RFC 5288): key_block = write keys + implicit IVs, an 8-byte explicit
+ * nonce leads each fragment. ChaCha20-Poly1305 (RFC 7905): 12-byte IV XOR sequence, nothing sent.
+ */
+async function decryptAead(parse: TlsParse, masterSecret: Uint8Array): Promise<TlsDecryptResult> {
   const hs = parse.handshake;
   const suite = hs.cipherSuite!;
   const { keyLen, fixedIvLen } = suite;
+  const chacha = suite.enc === 'CHACHA20_POLY1305';
+  const explicit = chacha ? 0 : 8;
   const kb = await deriveKeyBlock(
     masterSecret,
     hs.clientRandom!,
@@ -292,15 +299,17 @@ async function decryptGcm(parse: TlsParse, masterSecret: Uint8Array): Promise<Tl
       if (!afterCcs[r.dir]) continue;
       const seq = counter[r.dir]++;
       const frag = r.fragment;
-      if (frag.length < 8 + 16) return fail('record GCM trop court');
+      if (frag.length < explicit + 16) return fail('record GCM trop court');
       const aad = new Uint8Array(13);
       const dv = new DataView(aad.buffer);
       dv.setUint32(4, seq);
       aad[8] = r.type;
       dv.setUint16(9, hs.version);
-      dv.setUint16(11, frag.length - 8 - 16);
-      const nonce = concat([ivs[r.dir], frag.slice(0, 8)]);
-      const plain = gcm(keys[r.dir], nonce, aad).decrypt(frag.slice(8));
+      dv.setUint16(11, frag.length - explicit - 16);
+      const nonce = concat([ivs[r.dir], frag.slice(0, explicit)]);
+      if (chacha) for (let i = 0; i < 8; i++) nonce[4 + i]! ^= aad[i]!;
+      const aead = chacha ? chacha20poly1305 : gcm;
+      const plain = aead(keys[r.dir], nonce, aad).decrypt(frag.slice(explicit));
       if (r.type === 23) records.push({ dir: r.dir, seq, plaintext: plain });
     }
   } catch (e) {

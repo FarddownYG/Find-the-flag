@@ -1,6 +1,7 @@
 import { createHash, createHmac, pbkdf2Sync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { resultToText } from '../../core/result-text';
+import { fromBase64, utf8Encode } from '../../lib/bytes';
 import { asRep, asReq, buildKerberosPcap, tgsRep } from './_krb5-fixtures';
 import { extractKerberos } from './_krb5';
 import { extractNtlm } from './_ntlm';
@@ -11,6 +12,8 @@ import { mouseMoves } from './_usb-hid';
 import { buildFilter, explainFilter } from './_wireshark';
 import kerberosTool from './kerberos-extract';
 import ouiTool from './oui-lookup';
+import { OPENSSL_SESSIONS } from './_tls-fixtures-openssl';
+import tlsTool from './tls-decrypt';
 
 // Regressions found by running the network tools against tools FTF did not write (scapy, impacket,
 // openssl, hashcat and John sources). Captures are built byte by byte here; every expected value is
@@ -410,5 +413,31 @@ describe('Wireshark filters', () => {
     expect(buildFilter('tcp port 80 and port 53').filter).toBe(
       'tcp.port == 80 && (tcp.port == 53 || udp.port == 53)',
     );
+  });
+});
+
+describe('TLS 1.2 sessions recorded with OpenSSL', () => {
+  const run = async (cap: Uint8Array, keylog: string) =>
+    resultToText(
+      await tlsTool.run(
+        { bytes: cap },
+        { key: { name: 'k.keylog', bytes: utf8Encode(keylog) }, budget: 0 },
+      ),
+    );
+
+  // AES-CBC-SHA needs the SHA-256 PRF in TLS 1.2; the last one starts after a proxy CONNECT.
+  it.each(OPENSSL_SESSIONS.map((s) => [s.cipher, s] as const))('%s', async (_name, s) => {
+    const text = await run(fromBase64(s.pcapB64), s.keylog);
+    expect(text).toContain(s.flag);
+    expect(text).toContain('question');
+  });
+
+  it('names a cipher suite it cannot decrypt instead of saying there is no TLS', async () => {
+    // ServerHello choosing TLS_RSA_WITH_AES_128_CCM (0xc09c, RFC 6655).
+    const hello = cat([2, 0, 0, 38, 3, 3], new Uint8Array(32), [0, 0xc0, 0x9c, 0]);
+    const cap = conversation(443, [[1, cat([22, 3, 3, 0, hello.length], hello)]]);
+    const text = await run(cap, '');
+    expect(text).toContain('unknown cipher suite 0xc09c');
+    expect(text).not.toContain('No TLS session');
   });
 });

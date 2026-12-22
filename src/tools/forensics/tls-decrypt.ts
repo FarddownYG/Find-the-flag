@@ -109,6 +109,21 @@ function label(s: Stream): string {
   return `${s.clientIp}:${s.clientPort} → ${s.serverIp}:${s.serverPort}`;
 }
 
+/**
+ * Where TLS starts in one direction: at 0, or after the clear-text lines of a proxy CONNECT or a
+ * STARTTLS. Looks for a handshake record that opens with a ClientHello (1) or a ServerHello (2).
+ */
+function helloAt(b: Uint8Array, type: 1 | 2): number {
+  const at = (i: number) =>
+    b[i] === 0x16 && b[i + 1] === 3 && b[i + 2]! <= 4 && b[i + 5] === type && b[i + 6] === 0;
+  // Only text can come first: anything else is not a TLS session that starts late.
+  for (let i = 0; i < Math.min(b.length, 16384); i++) {
+    if (at(i)) return i;
+    if (b[i]! >= 0x80 || (b[i]! < 0x20 && b[i] !== 13 && b[i] !== 10 && b[i] !== 9)) return 0;
+  }
+  return 0;
+}
+
 function sourceLabel(res: KeyFindResult | null, viaKeylog: boolean): string {
   if (viaKeylog) return T('source.keylog');
   if (!res) return T('source.none');
@@ -319,12 +334,27 @@ export default defineTool({
     );
 
     const flows: Flow[] = [];
+    const unknown: Output[] = [];
     for (const stream of streams) {
-      const parse = parseTls(stream.c2s, stream.s2c);
-      if (parse.handshake.cipherSuite) flows.push({ stream, parse });
+      const parse = parseTls(
+        stream.c2s.subarray(helloAt(stream.c2s, 1)),
+        stream.s2c.subarray(helloAt(stream.s2c, 2)),
+      );
+      const hs = parse.handshake;
+      if (hs.cipherSuite) flows.push({ stream, parse });
+      else if (hs.serverRandom)
+        unknown.push({
+          type: 'note',
+          level: 'warn',
+          text: T('verdict.fail', {
+            ver: versionName(hs.version),
+            lbl: label(stream),
+            reason: parse.warnings.find((w) => w.startsWith('unknown cipher')) ?? '',
+          }),
+        });
     }
 
-    if (flows.length === 0) {
+    if (flows.length === 0 && unknown.length === 0) {
       const ports = [...new Set(streams.map((s) => s.serverPort))].join(', ') || '-';
       return [
         {
@@ -345,7 +375,7 @@ export default defineTool({
     }
 
     const input = sniffKey(key);
-    const out: Output[] = [];
+    const out: Output[] = [...unknown];
     for (const flow of flows) out.push(...(await analyseFlow(flow, input, budget)));
     return out;
   },
