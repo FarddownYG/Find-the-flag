@@ -555,6 +555,11 @@ async function sandboxReport(source: string, settings: SandboxSettings): Promise
     }
   }
 
+  // An expression (JSFuck without eval, a bare decoder call) runs nothing: its value is the answer.
+  if (res.result && !res.layers.some((l) => l.output === res.result)) {
+    out.push({ type: 'text', label: T('label.result'), value: res.result });
+  }
+
   if (res.events.length > 0) {
     out.push({
       type: 'table',

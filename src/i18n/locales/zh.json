@@ -5138,6 +5138,7 @@
   "tool.js-deobfuscate.label.passes": "静态层：从代码中读出，未运行任何东西",
   "tool.js-deobfuscate.label.peeled": "静态剥离的结果",
   "tool.js-deobfuscate.label.plaintext": "明文",
+  "tool.js-deobfuscate.label.result": "脚本的值（控制台会打印的内容）",
   "tool.js-deobfuscate.label.writeup": "发现过程(Markdown 解题记录)",
   "tool.js-deobfuscate.name": "JavaScript 反混淆器（沙箱）",
   "tool.js-deobfuscate.note.control": "源码中有 {n} 个不可见控制字符（如 0x7f）——屏幕上看不到，却会改变代码行为。下面的副本将每个写成 \\xXX。",

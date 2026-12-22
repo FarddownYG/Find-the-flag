@@ -5300,6 +5300,7 @@
   "tool.js-deobfuscate.label.passes": "स्थैतिक परतें: कोड से पढ़ी गईं, कुछ भी चलाया नहीं गया",
   "tool.js-deobfuscate.label.peeled": "स्थैतिक विश्लेषण का परिणाम",
   "tool.js-deobfuscate.label.plaintext": "सादा पाठ",
+  "tool.js-deobfuscate.label.result": "स्क्रिप्ट का मान (जो कंसोल दिखाता)",
   "tool.js-deobfuscate.label.writeup": "यह कैसे मिला (Markdown राइटअप)",
   "tool.js-deobfuscate.name": "JavaScript डीऑबफ़स्केटर (सैंडबॉक्स)",
   "tool.js-deobfuscate.note.control": "सोर्स में {n} अदृश्य कंट्रोल वर्ण (जैसे 0x7f) — स्क्रीन पर नहीं दिखते पर कोड का व्यवहार बदलते हैं। नीचे की कॉपी में हर एक को \\xXX लिखा गया है।",

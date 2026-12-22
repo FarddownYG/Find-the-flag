@@ -1,7 +1,11 @@
 import { createContext, runInContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
+import { defaultOptions } from '../../core/registry';
+import { resultToText } from '../../core/result-text';
+import type { ToolResult } from '../../core/types';
 import { COMPILE_TYPES, installSandbox } from './_js-deobf-hooks';
 import { LIMITS, lastCodeOf, runInNodeVm, type SandboxResult } from './_js-deobf-run';
+import tool from './js-deobfuscate';
 
 // The prelude of the sandbox (the hooks) runs here inside a Node `vm` context: the same function,
 // by its source text, in the realm of the script — which is what the worker does with its own
@@ -44,6 +48,29 @@ const WALK = `
 `;
 
 const b64 = (s: string) => Buffer.from(s, 'latin1').toString('base64');
+
+describe('built-ins read as built-ins', () => {
+  // jsfuck 0.5 (npm), encode('F'): takes the letter from the text of the Function constructor.
+  const JSFUCK_F =
+    '(+![]+[][(![]+[])[+[]]+([![]]+[][[]])[+!+[]+[+[]]]+(![]+[])[!+[]+!+[]]+(!![]+[])[+[]]+(!![]+[])[!+[]+!+[]+!+[]]+(!![]+[])[+!+[]]][([][(![]+[])[+[]]+([![]]+[][[]])[+!+[]+[+[]]]+(![]+[])[!+[]+!+[]]+(!![]+[])[+[]]+(!![]+[])[!+[]+!+[]+!+[]]+(!![]+[])[+!+[]]]+[])[!+[]+!+[]+!+[]]+(!![]+[][(![]+[])[+[]]+([![]]+[][[]])[+!+[]+[+[]]]+(![]+[])[!+[]+!+[]]+(!![]+[])[+[]]+(!![]+[])[!+[]+!+[]+!+[]]+(!![]+[])[+!+[]]])[+!+[]+[+[]]]+([][[]]+[])[+!+[]]+(![]+[])[!+[]+!+[]+!+[]]+(!![]+[])[+[]]+(!![]+[])[+!+[]]+([][[]]+[])[+[]]+([][(![]+[])[+[]]+([![]]+[][[]])[+!+[]+[+[]]]+(![]+[])[!+[]+!+[]]+(!![]+[])[+[]]+(!![]+[])[!+[]+!+[]+!+[]]+(!![]+[])[+!+[]]]+[])[!+[]+!+[]+!+[]]+(!![]+[])[+[]]+(!![]+[][(![]+[])[+[]]+([![]]+[][[]])[+!+[]+[+[]]]+(![]+[])[!+[]+!+[]]+(!![]+[])[+[]]+(!![]+[])[!+[]+!+[]+!+[]]+(!![]+[])[+!+[]]])[+!+[]+[+[]]]+(!![]+[])[+!+[]]])[+!+[]+[+[]]]';
+  const report = async (input: string): Promise<string> => {
+    const options = { ...defaultOptions(tool as never), mode: 'sandbox' };
+    return resultToText((await tool.run(input, options as never)) as ToolResult);
+  };
+
+  it('decodes JSFuck to the right letters and shows the value of an expression', async () => {
+    const out = await report(JSFUCK_F);
+    expect(out).toMatch(/^F$/m);
+  });
+
+  it('gives the text a browser gives for every hooked function', async () => {
+    const out = await report(
+      `[eval, Function, atob, unescape, fetch, Function.prototype.toString].map(function (f) { return (0 + f).slice(1); }).join('|')`,
+    );
+    const native = ['eval', 'Function', 'atob', 'unescape', 'fetch', 'toString'];
+    expect(out).toContain(native.map((n) => `function ${n}() { [native code] }`).join('|'));
+  });
+});
 
 describe('layers', () => {
   it('Function(Function("return \'\\141\\75\\160\'")())() — the octal case', async () => {

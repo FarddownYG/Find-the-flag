@@ -5300,6 +5300,7 @@
   "tool.js-deobfuscate.label.passes": "Static layers: read from the code, nothing was run",
   "tool.js-deobfuscate.label.peeled": "Result of the static peel",
   "tool.js-deobfuscate.label.plaintext": "Plaintext",
+  "tool.js-deobfuscate.label.result": "Value of the script (what a console would print)",
   "tool.js-deobfuscate.label.writeup": "How it was found (Markdown writeup)",
   "tool.js-deobfuscate.name": "JavaScript deobfuscator (sandbox)",
   "tool.js-deobfuscate.note.control": "{n} invisible control character(s) in the source (e.g. 0x7f) — they do not show on screen but change what the code does. The copy below writes each one as \\xXX.",

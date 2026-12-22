@@ -5300,6 +5300,7 @@
   "tool.js-deobfuscate.label.passes": "Couches statiques : lues dans le code, rien n'a été exécuté",
   "tool.js-deobfuscate.label.peeled": "Résultat de l'épluchage statique",
   "tool.js-deobfuscate.label.plaintext": "Texte clair",
+  "tool.js-deobfuscate.label.result": "Valeur du script (ce qu’afficherait une console)",
   "tool.js-deobfuscate.label.writeup": "Comment je l’ai trouvé (writeup Markdown)",
   "tool.js-deobfuscate.name": "Déobfuscateur JavaScript (bac à sable)",
   "tool.js-deobfuscate.note.control": "{n} caractère(s) de contrôle invisible(s) dans la source (ex. 0x7f) — ils ne s'affichent pas mais changent ce que fait le code. La copie ci-dessous les écrit en \\xXX.",

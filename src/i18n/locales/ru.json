@@ -5624,6 +5624,7 @@
   "tool.js-deobfuscate.label.passes": "Статические слои: прочитаны из кода, ничего не запускалось",
   "tool.js-deobfuscate.label.peeled": "Результат статического разбора",
   "tool.js-deobfuscate.label.plaintext": "Открытый текст",
+  "tool.js-deobfuscate.label.result": "Значение скрипта (то, что напечатала бы консоль)",
   "tool.js-deobfuscate.label.writeup": "Как это найдено (разбор в Markdown)",
   "tool.js-deobfuscate.name": "Деобфускатор JavaScript (песочница)",
   "tool.js-deobfuscate.note.control": "{n} невидимых управляющих символов в коде (например 0x7f) — они не отображаются, но меняют поведение кода. В копии ниже каждый показан как \\xXX.",

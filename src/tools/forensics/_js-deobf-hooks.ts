@@ -82,7 +82,7 @@ export interface HookSnapshot {
   warnings: string[];
   /**
    * The completion value of the script when it is a string ('' otherwise). The recipe workshop's
-   * custom operations hand their output back this way; the deobfuscator ignores it.
+   * custom operations hand their output back this way; the deobfuscator shows it.
    */
   result: string;
   /** Calls of watched functions, in order. */
@@ -156,6 +156,16 @@ export function installSandbox(g: object, options?: HookOptions): HookControl {
   const nativeEval = G['eval'] as (code: string) => unknown;
   const NativeFunction = Function as unknown as Ctor;
   const fnToString = Function.prototype.toString;
+  /** The name every stub goes by: its source text must read as the built-in it stands for. */
+  const stubNames = new WeakMap<object, string>();
+  const stubNameOf = WeakMap.prototype.get;
+  const stubNameSet = WeakMap.prototype.set;
+  /** Function.prototype.toString as the script would see it without the stubs. */
+  const sourceOf = (fn: unknown): string => {
+    const name = reflectApply(stubNameOf, stubNames, [fn]) as string | undefined;
+    if (name !== undefined) return 'function ' + name + '() { [native code] }';
+    return reflectApply(fnToString, fn, []) as string;
+  };
   const strIndexOf = String.prototype.indexOf;
   const strSlice = String.prototype.slice;
   const strCharCodeAt = String.prototype.charCodeAt;
@@ -225,7 +235,7 @@ export function installSandbox(g: object, options?: HookOptions): HookControl {
   const str = (v: unknown): string => {
     try {
       if (typeof v === 'string') return v;
-      if (typeof v === 'function') return reflectApply(fnToString, v, []) as string;
+      if (typeof v === 'function') return sourceOf(v);
       return toStr(v);
     } catch {
       warn('unprintable value: ' + typeof v);
@@ -317,6 +327,7 @@ export function installSandbox(g: object, options?: HookOptions): HookControl {
   const rename = (fn: unknown, name: string): void => {
     try {
       defineProperty(fn as object, 'name', { value: name, configurable: true });
+      reflectApply(stubNameSet, stubNames, [fn, name]);
     } catch (e) {
       warn('name: ' + toStr(e));
     }
@@ -356,6 +367,21 @@ export function installSandbox(g: object, options?: HookOptions): HookControl {
       }
     }
   };
+
+  // JSFuck and its kind take their letters from the text of the built-ins ("function Function() {"
+  // gives the F): with the text of a stub instead, they decode to wrong characters, silently.
+  const hookedToString = {
+    toString(this: unknown): string {
+      return sourceOf(this);
+    },
+  }.toString;
+  rename(hookedToString, 'toString');
+  defineProperty(NativeFunction.prototype, 'toString', {
+    value: hookedToString,
+    writable: true,
+    configurable: true,
+    enumerable: false,
+  });
 
   // ---- the code compilers ----
   const hookedEval = function (this: unknown, x?: unknown): unknown {
