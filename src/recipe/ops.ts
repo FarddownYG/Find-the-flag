@@ -11,7 +11,14 @@ import { gzipSync, deflateSync, zlibSync } from 'fflate';
 import { buildFlagRegex, findFlags } from '../core/flags';
 import { ToolError } from '../core/errors';
 import type { AnyTool } from '../core/types';
-import { fromBase64, toBase64, utf8Decode } from '../lib/bytes';
+import {
+  fromBase64,
+  isValidUtf8,
+  latin1Decode,
+  latin1Encode,
+  toBase64,
+  utf8Decode,
+} from '../lib/bytes';
 import { identify } from '../lib/signatures';
 import { autoDecode } from '../tools/encoding/auto-decode';
 import { base32Decode, base32Encode } from '../tools/encoding/base32';
@@ -55,6 +62,13 @@ import textTransform from '../tools/misc/text-transform';
 import { defineOp, type AnyOp } from './types';
 
 const text = (b: Uint8Array): string => utf8Decode(b);
+
+/**
+ * A substitution of ASCII characters: other bytes go through untouched. Read as UTF-8, binary data
+ * (a file under ROT13...) would have its high bytes replaced by U+FFFD without a word.
+ */
+const onAscii = (b: Uint8Array, fn: (s: string) => string): string | Uint8Array =>
+  isValidUtf8(b) ? fn(utf8Decode(b)) : latin1Encode(fn(latin1Decode(b)));
 
 /** Base64 with the URL-safe alphabet (RFC 4648 §5); lib/bytes reads both alphabets. */
 const B64_URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
@@ -401,7 +415,15 @@ export const BUILTIN_OPS: readonly AnyOp[] = [
       },
       plus: { type: 'bool', label: 'Space as +', default: false },
     },
-    run: (input, p) => urlEncode(text(input), p.scope, p.plus),
+    // Bytes that are not text are escaped one by one: ff is %FF, not an escaped U+FFFD.
+    run: (input, p) =>
+      isValidUtf8(input)
+        ? urlEncode(text(input), p.scope, p.plus)
+        : latin1Decode(input).replace(/[\0-\x7f]+|[^\0-\x7f]/g, (s) =>
+            s < '\x80'
+              ? urlEncode(s, p.scope, p.plus)
+              : `%${s.charCodeAt(0).toString(16).toUpperCase()}`,
+          ),
   }),
   defineOp({
     id: 'html-decode',
@@ -520,7 +542,7 @@ export const BUILTIN_OPS: readonly AnyOp[] = [
         default: 'letters',
       },
     },
-    run: (input, p) => rotate(text(input), Math.trunc(p.shift), p.alphabet),
+    run: (input, p) => onAscii(input, (s) => rotate(s, Math.trunc(p.shift), p.alphabet)),
   }),
   defineOp({
     id: 'rot47',
@@ -528,7 +550,7 @@ export const BUILTIN_OPS: readonly AnyOp[] = [
     category: 'crypto',
     description: 'Rotate printable ASCII (! to ~) by 47.',
     params: {},
-    run: (input) => rotate(text(input), 47, 'rot47'),
+    run: (input) => onAscii(input, (s) => rotate(s, 47, 'rot47')),
   }),
   defineOp({
     id: 'atbash',
@@ -536,7 +558,7 @@ export const BUILTIN_OPS: readonly AnyOp[] = [
     category: 'crypto',
     description: 'Mirror the alphabet (A↔Z).',
     params: {},
-    run: (input) => atbash(text(input)),
+    run: (input) => onAscii(input, atbash),
   }),
   defineOp({
     id: 'vigenere',
@@ -714,7 +736,18 @@ export const BUILTIN_OPS: readonly AnyOp[] = [
   }),
 
   // -------------------------------------------------------------------- text
-  textOp('reverse', 'Reverse', 'Reverse the characters.', 'reverse'),
+  defineOp({
+    id: 'reverse',
+    name: 'Reverse',
+    category: 'text',
+    description: 'Reverse the characters.',
+    params: {},
+    // Binary data (a file written backwards) is reversed byte by byte.
+    run: (input) =>
+      isValidUtf8(input)
+        ? fromTool(transform, text(input), { op: 'reverse' })
+        : input.slice().reverse(),
+  }),
   textOp('upper', 'To Upper Case', 'UPPER CASE.', 'upper'),
   textOp('lower', 'To Lower Case', 'lower case.', 'lower'),
   textOp('swap-case', 'Swap Case', 'sWAP cASE.', 'swap-case'),
@@ -762,7 +795,7 @@ export const BUILTIN_OPS: readonly AnyOp[] = [
     description: 'Every flag{…}-looking token (or your own pattern), one per line.',
     params: { pattern: { type: 'text', label: 'Custom pattern', default: '' } },
     run: (input, p) =>
-      findFlags(text(input), buildFlagRegex(p.pattern || undefined))
+      findFlags(text(input), buildFlagRegex(p.pattern || undefined), Infinity)
         .map((f) => f.value)
         .join('\n'),
   }),

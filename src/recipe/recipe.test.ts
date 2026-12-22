@@ -199,6 +199,44 @@ describe('bake', () => {
     expect(r.failedAt).toBeGreaterThan(-1);
   });
 
+  it('keeps binary data whole through text steps', async () => {
+    const one = async (op: string, input: Uint8Array) => {
+      const r = await bake({ steps: [{ op, params: {} }], custom: [] }, input, resolver());
+      expect(r.failedAt).toBe(-1);
+      return r.output;
+    };
+    // A gzip stream written backwards, a common trick.
+    const packed = gzipSync(utf8Encode('flag{backwards}'), { mtime: 0 });
+    const r = await bake(
+      {
+        steps: [
+          { op: 'reverse', params: {} },
+          { op: 'gunzip', params: {} },
+        ],
+        custom: [],
+      },
+      packed.slice().reverse(),
+      resolver(),
+    );
+    expect(utf8Decode(r.output)).toBe('flag{backwards}');
+    // tr 'A-Za-z' 'N-ZA-Mn-za-m' leaves the other bytes alone.
+    const bytes = new Uint8Array([0xff, 0x61, 0xc3, 0x28, 0x5a, 0x00]);
+    expect([...(await one('rot', bytes))]).toEqual([0xff, 0x6e, 0xc3, 0x28, 0x4d, 0x00]);
+    expect([...(await one('atbash', bytes))]).toEqual([0xff, 0x7a, 0xc3, 0x28, 0x41, 0x00]);
+    // urllib.parse.quote(bytes)
+    expect(utf8Decode(await one('url-encode', bytes))).toBe('%FFa%C3%28Z%00');
+  });
+
+  it('lists every flag, not the first fifty', async () => {
+    const list = Array.from({ length: 120 }, (_, i) => `flag{n${i}}`).join('\n');
+    const r = await bake(
+      { steps: [{ op: 'find-flags', params: {} }], custom: [] },
+      utf8Encode(list),
+      resolver(),
+    );
+    expect(utf8Decode(r.output)).toBe(list);
+  });
+
   it('reports an unknown operation without throwing', async () => {
     const r = await bake(
       { steps: [{ op: 'no-such-op', params: {} }], custom: [] },
