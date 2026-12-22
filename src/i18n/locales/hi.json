@@ -6014,6 +6014,7 @@
   "tool.ntlm-crack.error.none": "कोई LM/NT hash नहीं मिला। pwdump/SAM डंप लाइन (user:rid:LM:NT:::) या 32 hex अंकों का एक अकेला NT hash पेस्ट करें।",
   "tool.ntlm-crack.examples.a-bare-nt-hash-exports-the-hashcat-command": "एक अकेला NT hash hashcat कमांड एक्सपोर्ट करता है",
   "tool.ntlm-crack.examples.a-pwdump-line-nt-cracked-empty-lm-flagged": "एक pwdump लाइन: NT क्रैक हुआ, खाली LM फ़्लैग हुआ",
+  "tool.ntlm-crack.file.lm": "हर ग़ैर-खाली LM hash, एक पंक्ति में एक — इसे hashcat (-m 3000) या John (--format=lm) को दें।",
   "tool.ntlm-crack.file.nt": "हर NT hash, एक प्रति लाइन — इसे hashcat (-m 1000) या John (--format=nt) को दें।",
   "tool.ntlm-crack.file.writeup": "मिले हुए hash और उन्हें क्रैक करने का तरीका।",
   "tool.ntlm-crack.files": "डाउनलोड करें",

@@ -6374,6 +6374,7 @@
   "tool.ntlm-crack.error.none": "LM/NT hash не найден. Вставьте дамп pwdump/SAM (user:rid:LM:NT:::) или отдельный NT hash из 32 hex-символов.",
   "tool.ntlm-crack.examples.a-bare-nt-hash-exports-the-hashcat-command": "Отдельный NT hash экспортирует команду hashcat",
   "tool.ntlm-crack.examples.a-pwdump-line-nt-cracked-empty-lm-flagged": "Строка pwdump: NT восстановлен, пустой LM отмечен",
+  "tool.ntlm-crack.file.lm": "Все непустые hash LM, по одному в строке — для hashcat (-m 3000) или John (--format=lm).",
   "tool.ntlm-crack.file.nt": "Все NT hash, по одному на строку — передайте в hashcat (-m 1000) или John (--format=nt).",
   "tool.ntlm-crack.file.writeup": "Найденные hash и как их восстановить.",
   "tool.ntlm-crack.files": "Скачать",

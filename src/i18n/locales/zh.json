@@ -5834,6 +5834,7 @@
   "tool.ntlm-crack.error.none": "未找到 LM/NT hash。请粘贴 pwdump/SAM 导出行（user:rid:LM:NT:::）或单个 32 位 hex NT hash。",
   "tool.ntlm-crack.examples.a-bare-nt-hash-exports-the-hashcat-command": "单个 NT hash 可导出 hashcat 命令",
   "tool.ntlm-crack.examples.a-pwdump-line-nt-cracked-empty-lm-flagged": "一行 pwdump：NT 已破解，空 LM 被标记",
+  "tool.ntlm-crack.file.lm": "所有非空的 LM hash，每行一个——交给 hashcat (-m 3000) 或 John (--format=lm)。",
   "tool.ntlm-crack.file.nt": "每个 NT hash，每行一个——可提交给 hashcat（-m 1000）或 John（--format=nt）。",
   "tool.ntlm-crack.file.writeup": "找到的 hash 以及如何破解它们。",
   "tool.ntlm-crack.files": "下载",

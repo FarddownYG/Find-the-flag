@@ -47,6 +47,11 @@ function parse(text: string): Entry[] {
         });
         continue;
       }
+      // Older dumpers print "NO PASSWORD*****" instead of the empty LM hash.
+      if (f.length >= 4 && /^NO PASSWORD/i.test(f[2] ?? '') && isHash(f[3] ?? '')) {
+        out.push({ user: f[0] ?? '', lm: null, nt: (f[3] ?? '').toLowerCase() });
+        continue;
+      }
       const last = f[f.length - 1] ?? '';
       if (isHash(last)) out.push({ user: f[0] ?? '', lm: null, nt: last.toLowerCase() });
     } else if (isHash(line)) {
@@ -131,6 +136,7 @@ export default defineTool({
     const entries = parse(text);
     if (entries.length === 0) throw new ToolError(T('error.none'));
 
+    const lms = entries.flatMap((e) => (e.lm && e.lm !== EMPTY_LM ? [e.lm] : []));
     const out: Output[] = [];
     out.push({
       type: 'table',
@@ -147,7 +153,7 @@ export default defineTool({
       type: 'text',
       label: T('gpu'),
       value: `hashcat -m 1000 nt.txt rockyou.txt\njohn --format=nt nt.txt --wordlist=rockyou.txt${
-        entries.some((e) => e.lm && e.lm !== EMPTY_LM) ? '\nhashcat -m 3000 lm.txt rockyou.txt' : ''
+        lms.length ? '\nhashcat -m 3000 lm.txt rockyou.txt' : ''
       }`,
     });
 
@@ -214,6 +220,9 @@ export default defineTool({
       label: T('files'),
       files: [
         { name: 'nt.txt', data: utf8Encode(ntTxt), note: T('file.nt') },
+        ...(lms.length
+          ? [{ name: 'lm.txt', data: utf8Encode(`${lms.join('\n')}\n`), note: T('file.lm') }]
+          : []),
         { name: 'ntlm-writeup.md', data: utf8Encode(writeup), note: T('file.writeup') },
       ],
     });

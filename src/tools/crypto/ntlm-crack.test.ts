@@ -21,6 +21,12 @@ describe('ntlm-crack tool', () => {
     const r = await run(text);
     expect(r).toContain('hashcat -m 1000');
     expect(r).toContain('hashcat -m 3000');
+    expect(r).toContain('lm.txt Every non-empty LM hash');
+  });
+
+  it('reads a dump that prints NO PASSWORD for the LM hash', async () => {
+    const text = 'bob:1001:NO PASSWORD*********************:8846f7eaee8fb117ad06bdd830b7586c:::';
+    expect(await run(text, { crack: true, wordlist: null })).toContain('Password: password');
   });
 
   it('accepts a bare NT hash and exports the command', async () => {

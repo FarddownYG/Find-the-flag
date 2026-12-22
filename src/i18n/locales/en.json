@@ -6014,6 +6014,7 @@
   "tool.ntlm-crack.error.none": "No LM/NT hash found. Paste a pwdump/SAM dump (user:rid:LM:NT:::) or a bare 32-hex NT hash.",
   "tool.ntlm-crack.examples.a-bare-nt-hash-exports-the-hashcat-command": "A bare NT hash exports the hashcat command",
   "tool.ntlm-crack.examples.a-pwdump-line-nt-cracked-empty-lm-flagged": "A pwdump line: NT cracked, empty LM flagged",
+  "tool.ntlm-crack.file.lm": "Every non-empty LM hash, one per line — feed this to hashcat (-m 3000) or John (--format=lm).",
   "tool.ntlm-crack.file.nt": "Every NT hash, one per line — feed this to hashcat (-m 1000) or John (--format=nt).",
   "tool.ntlm-crack.file.writeup": "The hashes found and how to crack them.",
   "tool.ntlm-crack.files": "Download",
