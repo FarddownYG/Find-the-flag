@@ -483,6 +483,13 @@ function carveChildren(st: State, node: Node): void {
   const covered = node.children
     .filter((c) => c.offset !== undefined)
     .map((c) => [c.offset!, c.offset! + c.size] as const);
+  // Nor are a PNG's own compressed chunks: without its IEND the end of the picture is unknown, and its pixel
+  // data (a zlib stream) would pass for a hidden file.
+  if (looksLikePng(b)) {
+    for (const c of parseTolerant(b)?.chunks ?? [])
+      if (c.crcOk && !c.afterIend && /^(?:IDAT|fdAT|iCCP|zTXt|iTXt)$/.test(c.type))
+        covered.push([c.offset, c.offset + 12 + c.length]);
+  }
   const isCovered = (at: number) => covered.some(([s, e]) => at >= s && at < e);
   for (const f of found) {
     if (st.nodes >= st.maxNodes) {

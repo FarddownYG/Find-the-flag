@@ -375,6 +375,13 @@ describe('extract: bounds', () => {
     expect(r.root.children.length).toBeLessThan(10);
   });
 
+  it('does not take the pixels of a PNG cut before its IEND for a hidden file', async () => {
+    // Seen in a real LibreOffice template: the picture stops after its IDAT.
+    const png = buildPng();
+    const r = await extract(png.subarray(0, png.length - 12));
+    expect(r.root.children).toEqual([]);
+  });
+
   it('caps the number of nodes', async () => {
     const zip = buildZip(
       Array.from({ length: 200 }, (_, i) => ({ name: `f${i}.txt`, data: strToU8(`file ${i}`) })),
