@@ -424,7 +424,8 @@ function unpackTar(
     }
   }
   if (info.stopped) note(ctx, prefix, 'warn', T('note.tarStopped', { reason: info.stopped }));
-  if (b.length > info.end && !info.stopped) {
+  // tar pads the archive with zeros to a whole record (10240 bytes): only other bytes are news.
+  if (!info.stopped && b.subarray(info.end).some((x) => x !== 0)) {
     note(
       ctx,
       prefix,

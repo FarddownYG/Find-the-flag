@@ -433,6 +433,33 @@ describe('archive: GZIP, TAR, zlib, deflate', () => {
     expect(notes(out).join('\n')).toMatch(/5 bytes follow the end of the TAR/);
   });
 
+  it('survives TAR dates that no calendar holds, and reads dates before 1970', async () => {
+    // Headers as GNU tar / Python tarfile write them: base-256, big-endian two's complement.
+    const dated = (last: number[]) => {
+      const t = tarEntry('t.txt', utf8Encode('x')).slice();
+      t.set(last, 136);
+      let sum = 0;
+      for (let i = 0; i < 512; i++) sum += i >= 148 && i < 156 ? 0x20 : t[i]!;
+      t.set(utf8Encode(`${sum.toString(8).padStart(6, '0')}\0 `), 148);
+      return concatBytes(t, new Uint8Array(1024));
+    };
+    // tarfile: TarInfo.mtime = 99999999999999 -> 80 00 00 00 00 00 5a f3 10 7a 3f ff
+    const far = await run(dated([0x80, 0, 0, 0, 0, 0, 0x5a, 0xf3, 0x10, 0x7a, 0x3f, 0xff]));
+    expect(rows(far)[0]![6]).toBe('-');
+    // tarfile: TarInfo.mtime = -5 -> ff .. ff fb
+    const old = await run(dated([...new Array<number>(11).fill(0xff), 0xfb]));
+    expect(rows(old)[0]![6]).toBe('1969-12-31 23:59:55Z');
+  });
+
+  it('does not call the zero padding of a TAR suspicious', async () => {
+    // GNU tar and Python pad every archive to a multiple of 10240 bytes.
+    const one = concatBytes(tarEntry('t.txt', utf8Encode('x')), new Uint8Array(1024));
+    const padded = concatBytes(one, new Uint8Array(10240 - one.length));
+    expect(notes(await run(padded))).toEqual([]);
+    const hidden = concatBytes(padded, utf8Encode('FTF{after_tar}'));
+    expect(notes(await run(hidden)).join()).toMatch(/follow the end of the TAR/);
+  });
+
   it('shows a directory entry of a TAR without making a file of it', async () => {
     const tar = concatBytes(
       tarEntry('folder/', new Uint8Array(0), '5'),

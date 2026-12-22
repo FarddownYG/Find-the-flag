@@ -43,9 +43,10 @@ function cstr(b: Uint8Array, o: number, n: number): string {
 }
 
 function octal(b: Uint8Array, o: number, n: number): number {
-  // GNU tar stores huge sizes in base-256 with the top bit of the first byte set.
+  // GNU tar stores huge sizes in base-256 with the top bit of the first byte set; 0xff starts a
+  // negative number (a date before 1970), in two's complement.
   if ((b[o]! & 0x80) !== 0) {
-    let v = b[o]! & 0x7f;
+    let v = b[o]! === 0xff ? -1 : b[o]! & 0x7f;
     for (let i = 1; i < n; i++) v = v * 256 + b[o + i]!;
     return v;
   }
@@ -95,7 +96,7 @@ export function parseTar(b: Uint8Array): TarInfo | null {
       break;
     }
     const typeflag = b[p + 156] === 0 ? '0' : String.fromCharCode(b[p + 156]!);
-    let size = octal(b, p + 124, 12);
+    let size = Math.max(0, octal(b, p + 124, 12));
     if (pax.size && /^\d+$/.test(pax.size)) size = parseInt(pax.size, 10);
     const dataStart = p + 512;
     const carriesData = !(typeflag >= '1' && typeflag <= '6');
@@ -164,6 +165,8 @@ export function parseTar(b: Uint8Array): TarInfo | null {
 }
 
 export function tarModified(mtime: number): string {
-  if (!mtime) return '-';
-  return new Date(mtime * 1000).toISOString().slice(0, 19).replace('T', ' ') + 'Z';
+  const d = new Date(mtime * 1000);
+  // A pax or base-256 time can be past what a Date holds: toISOString() would throw.
+  if (!mtime || Number.isNaN(d.getTime())) return '-';
+  return d.toISOString().slice(0, 19).replace('T', ' ') + 'Z';
 }
