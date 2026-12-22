@@ -140,12 +140,17 @@ export function samplesOf(image: RgbaImage, channel: Channel, seq: Int32Array): 
 
 // ---------- fall-off-boundary (Wu & Tsai overflow test) ----------
 
-/** New pixel values when a pair's difference is pushed to `dNew`, keeping the average (Wu & Tsai). */
+/**
+ * New pixel values when a pair's difference is pushed to `dNew` (0..255, the sign of the pair is
+ * kept): Wu & Tsai's f. Which pixel takes the odd unit depends on the parity of the difference:
+ * that is what makes the fall-off test give the same answer before and after embedding.
+ */
 export function adjust(p1: number, p2: number, dNew: number): [number, number] {
-  const m = dNew - Math.abs(p2 - p1);
-  const hi = Math.ceil(m / 2);
-  const lo = Math.floor(m / 2);
-  return p1 <= p2 ? [p1 - hi, p2 + lo] : [p1 + hi, p2 - lo];
+  const d = p2 - p1;
+  const m = (d < 0 ? -dNew : dNew) - d;
+  const up = Math.ceil(m / 2);
+  const down = Math.floor(m / 2);
+  return d % 2 ? [p1 - up, p2 + down] : [p1 - down, p2 + up];
 }
 
 /** A pair can embed only if setting its difference to the top of its range stays inside 0..255. */
@@ -248,8 +253,10 @@ export function embed(
     // reads the padding back as trailing zero bits, dropped when the stream is cut to length).
     if (got < r.bits) value <<= r.bits - got;
     const [a, b] = adjust(p1, p2, r.lo + value);
-    data[s.dataOffset[i]!] = a;
-    data[s.dataOffset[i + 1]!] = b;
+    // Without the fall-off test a pair can leave 0..255: slide it back, only its difference counts.
+    const slide = Math.max(0, -Math.min(a, b)) - Math.max(0, Math.max(a, b) - 255);
+    data[s.dataOffset[i]!] = a + slide;
+    data[s.dataOffset[i + 1]!] = b + slide;
   }
   if (bitPos < bits.length) throw new Error('message does not fit in the image');
   return out;

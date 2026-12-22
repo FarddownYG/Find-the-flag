@@ -74,7 +74,12 @@ describe('PVD — building blocks', () => {
   });
 
   it('keeps the average when it pushes a difference, and flags a fall-off pair', () => {
-    expect(adjust(100, 120, 31)).toEqual([94, 125]); // d 20 -> 31, split 6/5 around the average
+    // Wu & Tsai 2003, eq. for f((g1, g2), m): d = 20 is even, m = 11 -> (g1 - floor, g2 + ceil).
+    expect(adjust(100, 120, 31)).toEqual([95, 126]);
+    // d = 21 is odd, m = 10; then d = -21, m = -10: the pair keeps its sign.
+    expect(adjust(100, 121, 31)).toEqual([95, 126]);
+    expect(adjust(121, 100, 31)).toEqual([126, 95]);
+    expect(adjust(100, 121, 30)).toEqual([95, 125]); // d odd, m = 9 -> (g1 - ceil, g2 + floor)
     // A pair near the edges cannot reach the top of a wide range without leaving 0..255.
     const img: RgbaImage = {
       width: 2,
@@ -84,6 +89,37 @@ describe('PVD — building blocks', () => {
     const s = samplesOf(img, 'gray', sequence(2, 1, 'row'));
     expect(extractBits(s, { table: WU_TSAI, overflow: true })).toEqual([]); // skipped
     expect(extractBits(s, { table: WU_TSAI, overflow: false }).length).toBe(7); // read anyway
+  });
+
+  it('never skips a pair it wrote in (every pair of values, fall-off test on)', () => {
+    // 256 x 256 pairs (a, b), one per row: whatever the encoder used, the decoder must use too.
+    const data = new Uint8ClampedArray(2 * 65536 * 4).fill(255);
+    for (let i = 0; i < 65536; i++) {
+      data[i * 8] = i >> 8;
+      data[i * 8 + 4] = i & 255;
+    }
+    const image: RgbaImage = { width: 2, height: 65536, data };
+    const o = { table: WU_TSAI, overflow: true, traversal: 'row', channel: 'r' } as const;
+    const all = extractBits(samplesOf(image, 'r', sequence(2, 65536, 'row')), o).length;
+    for (const mul of [7919, 104729]) {
+      const bits = Array.from({ length: all }, (_, i) => (Math.imul(i + 1, mul) >>> 9) & 1);
+      const stego = embed(image, bits, o);
+      const back = extractBits(samplesOf(stego, 'r', sequence(2, 65536, 'row')), o);
+      expect(back.length).toBe(all);
+      expect(back.join('')).toBe(bits.join(''));
+    }
+  });
+
+  it('round-trips on black and white pixels without the fall-off test', () => {
+    const data = Uint8ClampedArray.from({ length: 400 * 4 }, (_, i) => (i % 32 < 16 ? 255 : 0));
+    const image: RgbaImage = { width: 20, height: 20, data };
+    const o = { table: WU_TSAI, overflow: false, traversal: 'row', channel: 'rgb' } as const;
+    const bits = bytesToBits(
+      Uint8Array.from('FTF{edges}', (c) => c.charCodeAt(0)),
+      true,
+    );
+    const s = samplesOf(embed(image, bits, o), 'rgb', sequence(20, 20, 'row'));
+    expect(extractBits(s, o).slice(0, bits.length)).toEqual(bits);
   });
 
   it('serpentine visits odd rows right-to-left', () => {

@@ -150,9 +150,18 @@ function pythonScript(s: Settings): string {
     chan === 'rgb'
       ? 'vals = [px[x, y][c] for (x, y) in seq for c in (0, 1, 2)]'
       : `vals = [px[x, y][${chan}] for (x, y) in seq]`,
+    ...(s.overflow
+      ? [
+          'def usable(a, b, hi):  # fall-off test: pushed to the top of its range, stays in 0..255',
+          '    d = b - a; m = (hi if d >= 0 else -hi) - d; up, down = -(-m // 2), m // 2',
+          '    x, y = (a - up, b + down) if d % 2 else (a - down, b + up)',
+          '    return 0 <= min(x, y) and max(x, y) <= 255',
+        ]
+      : []),
     'bits = []',
     'for i in range(0, len(vals) - 1, 2):',
     '    d = abs(vals[i+1] - vals[i]); lo, hi, n = rng(d); v = d - lo',
+    ...(s.overflow ? ['    if not usable(vals[i], vals[i+1], hi): continue'] : []),
     '    bits += [(v >> k) & 1 for k in range(n-1, -1, -1)]',
     `by = bytes(sum(bits[i+${s.msbFirst ? 'k' : '7-k'}] << (7-k) for k in range(8)) for i in range(0, len(bits)-7, 8))`,
     'print(by[:200])',
