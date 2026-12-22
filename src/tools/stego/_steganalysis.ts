@@ -143,7 +143,16 @@ function discrimination(a: number, b: number, c: number, d: number): number {
 interface RsCounts {
   reg: number;
   sing: number;
+  /** Standard error of reg - sing: what sampling noise alone moves it by. */
+  err: number;
 }
+
+/**
+ * A clipped sample (black or white end of the range). The shifted flip F-1 pushes it out of 0..255,
+ * which fakes an embedding on under- and over-exposed photos. The test is on the pair {2k, 2k+1},
+ * so LSB embedding never moves a group in or out of the count.
+ */
+const clipped = (v: number) => v < 2 || v > 253;
 
 /** Regular/singular fractions for one mask over all non-overlapping 4-pixel row groups. */
 function rsCount(samples: Uint8Array, width: number, height: number, mask: number[]): RsCounts {
@@ -158,6 +167,7 @@ function rsCount(samples: Uint8Array, width: number, height: number, mask: numbe
       const g1 = samples[p + 1]!;
       const g2 = samples[p + 2]!;
       const g3 = samples[p + 3]!;
+      if (clipped(g0) || clipped(g1) || clipped(g2) || clipped(g3)) continue;
       const before = discrimination(g0, g1, g2, g3);
       const after = discrimination(
         applyMask(g0, mask[0]!),
@@ -170,7 +180,8 @@ function rsCount(samples: Uint8Array, width: number, height: number, mask: numbe
       groups++;
     }
   }
-  return groups ? { reg: reg / groups, sing: sing / groups } : { reg: 0, sing: 0 };
+  if (!groups) return { reg: 0, sing: 0, err: 0 };
+  return { reg: reg / groups, sing: sing / groups, err: Math.sqrt(reg + sing) / groups };
 }
 
 export interface RsResult {
@@ -200,31 +211,39 @@ export function rsAnalysis(img: RgbaImage, channel: number): RsResult {
   const fm = rsCount(flipped, width, height, MASK);
   const fmN = rsCount(flipped, width, height, negMask);
 
+  // The four differences of the paper, at p/2 (as is) and 1 - p/2 (LSBs flipped): R - S for the
+  // mask M (d0, d1) and for the negated mask -M (n0, n1).
   const d0 = m.reg - m.sing;
-  const d1 = mN.reg - mN.sing;
-  const d0f = fm.reg - fm.sing;
-  const d1f = fmN.reg - fmN.sing;
+  const n0 = mN.reg - mN.sing;
+  const d1 = fm.reg - fm.sing;
+  const n1 = fmN.reg - fmN.sing;
 
-  // RS quadratic: 2(d1f + d0f) x^2 + (d1 - d0 - d1f - 3 d0f) x + (d0 - d0f) = 0.
-  const a = 2 * (d1f + d0f);
-  const b = d1 - d0 - d1f - 3 * d0f;
-  const c = d0 - d0f;
-
-  let x: number;
-  if (Math.abs(a) < 1e-9) {
-    x = Math.abs(b) < 1e-12 ? 0 : -c / b;
+  let estimate: number;
+  if (Math.abs(d0) <= 3 * m.err && Math.abs(d1) <= 3 * fm.err) {
+    // R = S at both points: the quadratic degenerates. Either every LSB is random (the -M curves
+    // are still well apart), or the image itself is noise and RS has nothing to say.
+    estimate = n0 > 4 * mN.err && n1 > 4 * fmN.err ? 1 : 0;
   } else {
-    const disc = b * b - 4 * a * c;
-    if (disc < 0) {
-      x = -b / (2 * a);
+    // RS quadratic: 2(d1 + d0) x^2 + (n0 - n1 - d1 - 3 d0) x + (d0 - n0) = 0.
+    const a = 2 * (d1 + d0);
+    const b = n0 - n1 - d1 - 3 * d0;
+    const c = d0 - n0;
+    let x: number;
+    if (Math.abs(a) < 1e-9) {
+      x = Math.abs(b) < 1e-12 ? 0 : -c / b;
     } else {
-      const r = Math.sqrt(disc);
-      const x1 = (-b + r) / (2 * a);
-      const x2 = (-b - r) / (2 * a);
-      x = Math.abs(x1) <= Math.abs(x2) ? x1 : x2;
+      const disc = b * b - 4 * a * c;
+      if (disc < 0) {
+        x = -b / (2 * a);
+      } else {
+        const r = Math.sqrt(disc);
+        const x1 = (-b + r) / (2 * a);
+        const x2 = (-b - r) / (2 * a);
+        x = Math.abs(x1) <= Math.abs(x2) ? x1 : x2;
+      }
     }
+    estimate = Math.min(1, Math.max(0, x / (x - 0.5)));
   }
-  const estimate = Math.min(1, Math.max(0, x / (x - 0.5)));
   return { estimate, rm: m.reg, sm: m.sing, rmNeg: mN.reg, smNeg: mN.sing };
 }
 

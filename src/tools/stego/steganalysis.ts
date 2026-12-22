@@ -19,13 +19,20 @@ const T = toolT('steganalysis');
 const CHANNELS = ['R', 'G', 'B'];
 const MAX_BANDS = 16;
 const BAND_HOT = 0.8;
-/** chi-square p above this on a channel with enough pairs: LSB replacement is near certain. */
+/**
+ * chi-square p above this on a channel with enough pairs: the value pairs are as even as LSB
+ * replacement makes them. A clean photo with a smooth histogram reaches it too, so the verdict is
+ * only "strong" when RS also sees an embedding.
+ */
 const CHI_STRONG = 0.9;
+/** Between the two, a clean photo is as likely as not: it only counts next to a non-zero RS. */
 const CHI_SUSPECT = 0.5;
+const RS_HINT = 0.05;
 /** Fewer value pairs than this and the chi-square test is noise. */
 const MIN_PAIRS = 10;
 const RS_STRONG = 0.15;
-const RS_SUSPECT = 0.05;
+/** Clean photos (JPEG-converted, resized, noisy) read up to about 0.1. */
+const RS_SUSPECT = 0.1;
 /** A coherence row is anomalous when it is this far above the median row, and at least this high. */
 const COHERENCE_GAP = 0.2;
 const COHERENCE_FLOOR = 0.25;
@@ -152,9 +159,9 @@ export default defineTool({
     let level: Level = 0;
     const reasons: string[] = [];
     if (chiMax > CHI_STRONG) {
-      level = 2;
+      level = rsMax > RS_SUSPECT ? 2 : 1;
       reasons.push(T('reason.chi', { p: pct(chiMax) }));
-    } else if (chiMax > CHI_SUSPECT) {
+    } else if (chiMax > CHI_SUSPECT && rsMax > RS_HINT) {
       level = Math.max(level, 1) as Level;
       reasons.push(T('reason.chi', { p: pct(chiMax) }));
     }

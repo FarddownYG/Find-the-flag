@@ -71,6 +71,16 @@ describe('steganalysis tool', () => {
     expect(out.some((o) => o.type === 'image')).toBe(false);
   });
 
+  it('does not call a smooth gradient "strong": chi-square alone is not proof', async () => {
+    // Every value of 0..255 as often as the next: chi-square reads 100 %, nothing is hidden.
+    const data = new Uint8ClampedArray(256 * 64 * 4);
+    for (let i = 0; i < 256 * 64; i++)
+      data.fill(i % 256, i * 4, i * 4 + 3).fill(255, i * 4 + 3, i * 4 + 4);
+    const out = await analyse(asInput({ width: 256, height: 64, data }));
+    expect(resultToText(out)).toContain('R: 100.0%');
+    expect(resultToText(out)).not.toContain('strong signs');
+  });
+
   it('names the rows of a replaced noisy block and tints them in the preview', async () => {
     const img = cover(W, H);
     const data = new Uint8ClampedArray(img.data);

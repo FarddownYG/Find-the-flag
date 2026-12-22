@@ -76,16 +76,58 @@ describe('steganalysis — chi-square (Westfeld)', () => {
   });
 });
 
+/**
+ * A photo-like carrier: slow colour waves plus sensor noise (a sum of 6 uniforms, sigma 2), with a
+ * dark area clipped at 0. The oracle is the embedding rate itself: RS must read it back
+ * (a numpy version of Fridrich, Goljan & Du 2001 gives the same rates on real photos).
+ */
+function photoLike(w: number, h: number): RgbaImage {
+  const next = rng(4242);
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 4;
+      for (let c = 0; c < 3; c++) {
+        let noise = 0;
+        for (let k = 0; k < 6; k++) noise += (next() % 1000) / 1000 - 0.5;
+        const wave = 60 * Math.sin(x / 41 + c) + 50 * Math.cos(y / 29 - c) + 95;
+        data[o + c] = Math.round(wave + noise * 2.83);
+      }
+      data[o + 3] = 255;
+    }
+  }
+  return { width: w, height: h, data };
+}
+
+/** Replace the LSB of a random `rate` of the samples (spread over the image, not at the start). */
+function scatterLsb(img: RgbaImage, rate: number): RgbaImage {
+  const data = new Uint8ClampedArray(img.data);
+  const next = rng(99);
+  for (let i = 0; i < data.length; i++) {
+    if (i % 4 === 3 || next() % 10000 >= rate * 10000) continue;
+    data[i] = (data[i]! & 0xfe) | (next() & 1);
+  }
+  return { width: img.width, height: img.height, data };
+}
+
 describe('steganalysis — RS (Fridrich)', () => {
-  it('estimates ~0 on a clean cover and rises with the embedding rate', () => {
-    const clean = cover(160, 120);
-    // RS is a known under-estimator on smooth synthetic content, so assert the trend, not the exact rate.
-    const e0 = rsAnalysis(clean, 0).estimate;
-    const e70 = rsAnalysis(embedLsb(clean, 0.7), 0).estimate;
-    const e100 = rsAnalysis(embedLsb(clean, 1), 0).estimate;
-    expect(e0).toBeLessThan(0.1);
-    expect(e70).toBeGreaterThan(e0);
-    expect(e100).toBeGreaterThan(0.3);
+  const clean = photoLike(400, 300);
+
+  it('reads about 0 on a clean noisy picture with clipped shadows', () => {
+    for (const c of [0, 1, 2]) expect(rsAnalysis(clean, c).estimate).toBeLessThan(0.08);
+  });
+
+  it.each([0.25, 0.5, 0.75])('gives back the embedding rate %d', (rate) => {
+    const stego = scatterLsb(clean, rate);
+    for (const c of [0, 1, 2]) {
+      const { estimate } = rsAnalysis(stego, c);
+      expect(Math.abs(estimate - rate), `channel ${c}: ${estimate}`).toBeLessThan(0.12);
+    }
+  });
+
+  it('reads 100 % when every LSB is replaced, where the quadratic degenerates', () => {
+    const stego = scatterLsb(clean, 1);
+    for (const c of [0, 1, 2]) expect(rsAnalysis(stego, c).estimate).toBeGreaterThan(0.85);
   });
 });
 
