@@ -314,7 +314,12 @@ export function mountApp(root: HTMLElement): void {
     else recipeLink.removeAttribute('aria-current');
     if (tool) {
       document.title = `${toolName(tool)} · Find The Flag`;
-      teardown = renderTool(tool, main, (id) => (location.hash = `#/tool/${id}`));
+      teardown = renderTool(tool, main, (id) => {
+        const next = `#/tool/${id}`;
+        // Sent to the tool already open (base64 twice, the XSS sandbox): no hashchange comes.
+        if (location.hash === next) route();
+        else location.hash = next;
+      });
     } else if (recipe) {
       document.title = `${t('ui.recipe.title')} · Find The Flag`;
       const id = recipe[1] ?? '';
