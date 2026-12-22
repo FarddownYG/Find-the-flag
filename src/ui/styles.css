@@ -10,7 +10,8 @@
   --line-strong: #344a66;
   --text: #d9e1ea;
   --mute: #8b9bb0;
-  --faint: #5f7088;
+  /* Small secondary text: 4.5:1 or better on --bg and --panel. */
+  --faint: #8090a8;
   --signal: #f2c84b;
   --signal-ink: #1d1604;
   --alert: #ef6c55;
@@ -277,7 +278,8 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.nav-where {
+.nav-where,
+.nav-item:has(a[aria-current='page']) .nav-desc {
   color: var(--mute);
 }
 /* "Which one to pick" box above the search results. */
@@ -364,6 +366,13 @@ textarea {
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: 6px 8px;
+}
+.flag-pattern[aria-invalid='true'] {
+  border-color: var(--alert);
+}
+.flag-pattern-error {
+  color: var(--alert);
+  overflow-wrap: anywhere;
 }
 .fine {
   color: var(--faint);
@@ -496,6 +505,12 @@ input.num {
 }
 .opt-bool {
   cursor: pointer;
+  /* A long label wraps beside its box, not under it. */
+  flex-wrap: nowrap;
+}
+.opt-bool input,
+.opt-hint {
+  flex: none;
 }
 .opt-bool input {
   accent-color: var(--signal);
@@ -579,7 +594,7 @@ input.num {
   padding: 10px 12px;
   line-height: 1.6;
   font-stretch: 87.5%;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 .input-text::placeholder {
   color: var(--faint);
@@ -772,13 +787,14 @@ input.num {
 .pipe {
   font-size: var(--fs-0);
   padding: 3px 6px;
-  max-width: 14ch;
+  max-width: 20ch;
 }
 .out-pre {
   margin: 0;
   padding: 10px 12px;
   white-space: pre-wrap;
-  word-break: break-all;
+  /* Long tokens break anywhere, sentences between words. */
+  overflow-wrap: anywhere;
   font-stretch: 87.5%;
   max-height: 60vh;
   overflow: auto;
@@ -855,6 +871,10 @@ td.td-short {
 td.td-long {
   word-break: break-all;
 }
+/* Text that wraps keeps a readable width: the table scrolls instead of squeezing it to a sliver. */
+td:not(.td-short, [colspan]) {
+  min-width: 20ch;
+}
 th {
   position: sticky;
   top: 0;
@@ -892,11 +912,11 @@ th {
   cursor: pointer;
 }
 .th-btn:hover {
-  color: var(--fg);
+  color: var(--text);
 }
 th[aria-sort='ascending'] .th-btn,
 th[aria-sort='descending'] .th-btn {
-  color: var(--fg);
+  color: var(--text);
 }
 .th-sort {
   color: var(--signal);
@@ -904,7 +924,7 @@ th[aria-sort='descending'] .th-btn {
 .out-colfilter {
   font-size: var(--fs-0);
   padding: 3px 6px;
-  max-width: 16ch;
+  max-width: 20ch;
   background: var(--panel);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius);
@@ -1092,7 +1112,7 @@ th[aria-sort='descending'] .th-btn {
   padding: 14px;
   font-size: var(--fs-2);
   font-stretch: 87.5%;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 .triage-input::placeholder {
   color: var(--faint);
@@ -1261,6 +1281,8 @@ th[aria-sort='descending'] .th-btn {
 @media (max-width: 760px) {
   .app {
     grid-template-columns: minmax(0, 1fr);
+    /* On a short page the bar took its share of the free height and covered the search box. */
+    grid-template-rows: auto 1fr;
   }
   .topbar {
     display: flex;
@@ -1291,7 +1313,7 @@ th[aria-sort='descending'] .th-btn {
     gap: 6px;
   }
   .topbar .lang {
-    max-width: 12ch;
+    max-width: 14ch;
     padding: 3px 2px;
   }
   .sidebar {
@@ -1306,6 +1328,7 @@ th[aria-sort='descending'] .th-btn {
     z-index: 4;
     border-right: 0;
     padding: 16px;
+    overscroll-behavior: contain;
   }
   .main {
     padding: 20px 16px 48px;
@@ -1338,14 +1361,23 @@ th[aria-sort='descending'] .th-btn {
     grid-template-columns: fit-content(42%) minmax(0, 1fr);
     gap: 4px 12px;
   }
-  th,
-  td {
+  td,
+  .th-btn {
     padding: 4px 8px;
+  }
+  /* A long first cell (settings, a tool name) wraps, or it hides every other column. */
+  td:first-child:not(.td-short) {
+    white-space: normal;
   }
   /* Finger-sized targets for the controls tapped most. */
   .btn,
   .chip,
-  .seg button {
+  .pipe,
+  .out-colfilter,
+  .out-filter,
+  .seg button,
+  .topbar .brand,
+  .topbar .lang {
     min-height: 32px;
   }
   .tool-head h1 {
@@ -1409,13 +1441,14 @@ th[aria-sort='descending'] .th-btn {
 }
 .map-warn {
   margin: 0;
-  color: var(--warn, inherit);
+  color: var(--amber);
   font-weight: 600;
 }
 
 /* ---------- filters, pictures, maps ---------- */
 .out-filter {
-  width: 14ch;
+  width: 20ch;
+  max-width: 100%;
   font-size: var(--fs-0);
   padding: 3px 8px;
   background: var(--panel);
@@ -1705,6 +1738,12 @@ th[aria-sort='descending'] .th-btn {
   color: var(--signal);
   border-color: var(--signal);
 }
+.sidebar > .side-link {
+  margin: 0;
+}
+.sidebar > .side-link + .side-link {
+  margin-top: -10px;
+}
 .home-links {
   margin: -4px 0 20px;
 }
@@ -1811,6 +1850,7 @@ th[aria-sort='descending'] .th-btn {
   text-decoration: none;
 }
 .res-name {
+  flex: 1;
   font-weight: 600;
 }
 .res-link:hover .res-name {
@@ -1912,6 +1952,12 @@ th[aria-sort='descending'] .th-btn {
 }
 .crk-exports {
   color: var(--mute);
+}
+@media (max-width: 760px) {
+  /* The tool name wraps, or it hides every other column. */
+  .crk-tool a {
+    white-space: normal;
+  }
 }
 .crk-dash {
   color: var(--faint);
