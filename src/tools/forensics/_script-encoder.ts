@@ -159,7 +159,7 @@ function decodeOne(input: string, start: number): { block: ScriptBlock; end: num
   if (bodyBytes === null || bodyBytes > input.length) return null;
   const bodyEnd = start + 12 + bodyBytes;
   let i = start + 12;
-  let n = 0; // decoded-character counter — drives the rotating column
+  let n = 0; // decoded ASCII character counter — drives the rotating column
   let out = '';
   let sum = 0;
   let truncated = false;
@@ -189,7 +189,8 @@ function decodeOne(input: string, start: number): { block: ScriptBlock; end: num
     }
     sum = (sum + ch.charCodeAt(0)) >>> 0;
     out += ch;
-    n++;
+    // An accented letter is stored as it is and does not turn the column.
+    if (ch.charCodeAt(0) < 128) n++;
   }
   // The checksum sits right after the body, at bodyEnd (unless the input was cut off first).
   const want = truncated ? null : u32le(input.slice(bodyEnd, bodyEnd + 8));

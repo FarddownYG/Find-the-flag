@@ -30,6 +30,17 @@ describe('Script Encoder decoding', () => {
     expect(b!.checksum).toBe('ok');
   });
 
+  it('keeps the column in step after an accented letter', () => {
+    // Encoded with the inverse of the table in Didier Stevens' decode-vbe.py, which decodes it too.
+    const [b] = decodeScriptEncoder(
+      '#@~^WgAAAA==\\ko$K6,Jb1m\u00e8k~D\u007f0;/\u00e9,)~s\u007fP:KOP9+PaCd/\u007fP\u007f/OPoPw\tWl!a{\u007f6nhaV+NE,B~\u00e9Y\u00e9@#@&&0~mP@!P4,K4nx,6@$XXR4AAA==^#~@',
+    );
+    expect(b!.script).toBe(
+      'MsgBox "Accès refusé : le mot de passe est FTF{faux_exemple}" \' été\r\nIf a < b Then x@y',
+    );
+    expect(b!.checksum).toBe('ok');
+  });
+
   it('finds a block embedded in surrounding HTML', () => {
     const html = `<html><script>${JS}</script></html>`;
     const blocks = decodeScriptEncoder(html);
