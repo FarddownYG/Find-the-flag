@@ -21,8 +21,9 @@ const width = (line: string) => {
 
 describe('stegsnow encoding', () => {
   it('uses a start tab and "spaces then tab" groups of 3 bits', () => {
-    // 'A' = 01000001 -> padded 010 000 010 -> 2, 0, 2 spaces
-    expect(encodeSnow('hello\nworld', 'A')).toBe('hello\t  \t\t  \t\nworld');
+    // Expected value: output of `stegsnow -m A` (20130616) on the same cover.
+    // 'A' = 01000001 -> 010 000 010, first bit low -> 2, 0, 2 spaces; no closing tab.
+    expect(encodeSnow('hello\nworld', 'A')).toBe('hello\t  \t\t  \nworld');
   });
 
   it('keeps every line under the line length and groups under 8 spaces', () => {
@@ -59,10 +60,24 @@ describe('stegsnow encoding', () => {
 
   it('works for a secret that exactly fills the cover and refuses one byte more', () => {
     const lines = Array.from({ length: 4 }, () => 'x'.repeat(10));
-    // start col 16, (79-16)/8 = 7 groups per line -> 28 groups = 84 bits = 10 bytes (+4 spare bits)
-    const full = encodeSnow(lines.join('\n'), 'abcdefghij');
-    expect(decodeWhitespace(full)[0]!.text).toBe('abcdefghij');
-    expect(() => encodeSnow(lines.join('\n'), 'abcdefghijk')).toThrow(/too short/);
+    // `stegsnow -m` 20130616 fits 12 of these bytes on 4 lines and adds lines for the 13th.
+    const full = encodeSnow(lines.join('\n'), 'abcdefghijkl');
+    expect(decodeWhitespace(full)[0]!.text).toBe('abcdefghijkl');
+    expect(() => encodeSnow(lines.join('\n'), 'abcdefghijklm')).toThrow(/too short/);
+  });
+
+  it('reads what the real stegsnow writes (one start tab for the whole file)', () => {
+    // Output of `stegsnow -m 'flag{real_snow_tool}'` (20130616) on four cover lines, two more
+    // added by stegsnow itself.
+    const real =
+      'a quiet line of cover text 1\t      \t    \t \t   \t   \t    \n' +
+      'a quiet line of cover text 2 \t    \t      \t    \t   \t       \t     \n' +
+      'a quiet line of cover text 3     \t   \t  \t      \t    \t  \n' +
+      'a quiet line of cover text 4   \t\t     \t     \t \t  \t       \n' +
+      '   \t       \t    \t     \t     \t   \t      \t      \t   \t       \n' +
+      '      \t     \t      \t       \t      \t     \t\t   \t       \t     \n' +
+      '     \t       \t      \t      \t\t       \t   \t \n';
+    expect(decodeWhitespace(real)[0]).toMatchObject({ id: 'snow', text: 'flag{real_snow_tool}' });
   });
 
   it('copes with CRLF input', () => {

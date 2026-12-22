@@ -73,10 +73,12 @@ logique). Preuve : e2e `e2e/{unicode-tags,zero-width,variation-selectors,snow,bi
 - **Sélecteurs de variation — `06-low-bytes`** : la charge est faite d'octets de contrôle (non imprimables),
   donc non remontée comme message lisible (le seuil anti-faux-positif l'écarte, à raison). **`08-short`** : la
   charge est « ok » (2 caractères), sous le seuil de confiance. Cas-limites, pas un défaut de décodage.
-- **SNOW — variantes `groups3` (6 cas)** : le canal SNOW de FTF lit le binaire (bit = espace vs tab) et des
-  groupes « espaces-avant-tab » à partir du **premier** tab ; l'encodeur de référence cadre « N espaces puis
-  tab dès le premier groupe ». Divergence de convention de cadrage, pas une régression. Les deux fixtures
-  binaires (`05`, `06`) passent. Backlog : couvrir la variante de cadrage groups3.
+- **SNOW — variantes `groups3` (6 cas)** : l'encodeur du banc n'écrit **pas** le format stegsnow (aucun
+  tabulateur de départ, premier bit en poids fort du groupe). Vérifié avec le binaire stegsnow 20130616 :
+  un seul tabulateur ouvre les données pour tout le fichier, le premier bit est le poids faible du nombre
+  d'espaces, le dernier groupe d'une ligne n'a pas de tabulateur. Ce format réel est lu (test dans
+  `whitespace.test.ts`) ; les variantes du banc restent hors couverture. Non couverts aussi : `-C`
+  (compression) et `-p` (mot de passe).
 
 Ces 8 fixtures restent dans le corpus (générées, traçables) mais sont filtrées des specs e2e vertes via une
 liste `KO` commentée pointant ici — aucun test n'est affaibli (assertion inchangée), le KO est rendu visible.

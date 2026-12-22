@@ -99,10 +99,31 @@ function framings(
 }
 
 /**
- * stegsnow groups: after the first tab of a line's trailing whitespace, every "spaces then tab"
- * is one group whose value is the number of spaces (0-7), i.e. 3 bits. Null if a count exceeds 7.
+ * stegsnow's own layout: one tab, once per file, opens the data. From there the trailing
+ * whitespace of each line is read as runs of spaces separated by tabs, one group per run (an
+ * empty run is 0; the last run of a line has no tab). Null if a count exceeds 7.
  */
-function snowGroups(lines: WsLine[], countTailSpaces: boolean): number[] | null {
+function snowGroups(lines: WsLine[]): number[] | null {
+  const groups: number[] = [];
+  let started = false;
+  for (const { ws } of lines) {
+    if (!ws || (!started && !ws.startsWith('\t'))) continue;
+    const pieces = ws.slice(started ? 0 : 1).split('\t');
+    started = true;
+    if (!pieces[pieces.length - 1]) pieces.pop();
+    for (const piece of pieces) {
+      if (piece.length > 7) return null;
+      groups.push(piece.length);
+    }
+  }
+  return groups;
+}
+
+/**
+ * Variant written by other tools: every line opens with its own tab, then "spaces then tab"
+ * groups. Null if a count exceeds 7.
+ */
+function perLineGroups(lines: WsLine[], countTailSpaces: boolean): number[] | null {
   const groups: number[] = [];
   for (const { ws } of lines) {
     const first = ws.indexOf('\t');
@@ -119,16 +140,24 @@ function snowGroups(lines: WsLine[], countTailSpaces: boolean): number[] | null 
   return groups;
 }
 
+/** Valid UTF-8 without control characters (tabs and line breaks aside). */
+const CLEAN_TEXT = /^(?:[\t\n\r]|[^\p{Cc}\p{Cn}\p{Co}\uFFFD])+$/u;
+
 /** Every reading of the whitespace in the text, best first. */
 export function decodeWhitespace(input: string): Reading[] {
   const lines = splitLines(input);
   const found: Reading[] = [];
 
-  // 1. stegsnow (uncompressed, unencrypted).
-  for (const tail of [false, true]) {
-    const groups = snowGroups(lines, tail);
+  // 1. stegsnow (uncompressed, unencrypted). It writes the first bit of each group as the low
+  // bit of the space count.
+  const layouts = [
+    { groups: snowGroups(lines), own: true, tail: false },
+    { groups: perLineGroups(lines, false), own: false, tail: false },
+    { groups: perLineGroups(lines, true), own: false, tail: true },
+  ];
+  for (const { groups, own, tail } of layouts) {
     if (!groups || groups.length < 3) continue;
-    for (const groupMsb of [true, false]) {
+    for (const groupMsb of [false, true]) {
       const bits = groups.flatMap((g) =>
         groupMsb ? [(g >> 2) & 1, (g >> 1) & 1, g & 1] : [g & 1, (g >> 1) & 1, (g >> 2) & 1],
       );
@@ -143,8 +172,9 @@ export function decodeWhitespace(input: string): Reading[] {
           bitsToBytes(bits, 8, byteMsb, 0),
         );
         if (r) {
-          // Prefer the layout stegsnow itself writes when readings tie (tiny messages).
-          if (groupMsb && byteMsb && !tail) r.score += 8;
+          // The layout stegsnow itself writes is far more structured than "one bit per blank": when
+          // it gives clean text, that is the reading to show.
+          if (own && !groupMsb && byteMsb && CLEAN_TEXT.test(r.text)) r.score += 25;
           found.push(r);
         }
       }
@@ -223,17 +253,10 @@ function columns(line: string): number {
   return col;
 }
 
-/** How many 3-bit groups a cover line can carry within `lineLength` columns. */
-function snowCapacity(line: string, lineLength: number): number {
-  const start = tabStop(columns(line));
-  if (start >= lineLength) return 0;
-  return Math.max(0, Math.floor((lineLength - 1 - start) / 8));
-}
-
 /**
- * Hide `secret` the way stegsnow does without compression or a password: the bits, three at a
- * time, become "spaces then tab" groups appended after a start tab; lines stay under
- * `lineLength` columns.
+ * Hide `secret` exactly as `stegsnow -m` does without -C or -p: a tab opens the data, the bits go
+ * three at a time (first bit = low bit of the space count), groups are separated by a tab, a zero
+ * group is a tab of its own, and lines stay under `lineLength` columns.
  */
 export function encodeSnow(cover: string, secret: string, lineLength = 80): string {
   const bytes = utf8Encode(secret);
@@ -242,30 +265,42 @@ export function encodeSnow(cover: string, secret: string, lineLength = 80): stri
   while (bits.length % 3) bits.push(0);
   const groups: number[] = [];
   for (let i = 0; i < bits.length; i += 3)
-    groups.push(bits[i]! * 4 + bits[i + 1]! * 2 + bits[i + 2]!);
+    groups.push(bits[i]! + bits[i + 1]! * 2 + bits[i + 2]! * 4);
 
   const lines = splitLines(cover).map((l) => l.text);
-  const capacity = lines.reduce((a, l) => a + snowCapacity(l, lineLength), 0);
-  if (capacity < groups.length) {
+  const out = [...lines];
+  let next = 0;
+  let started = false;
+  for (let i = 0; i < out.length && next < groups.length; i++) {
+    let line = out[i]!;
+    let col = columns(line);
+    let needsTab = false;
+    if (!started) {
+      if (tabStop(col) >= lineLength) continue;
+      line += '\t';
+      col = tabStop(col);
+      started = true;
+    }
+    for (; next < groups.length; next++) {
+      const n = groups[next]!;
+      const from = needsTab ? tabStop(col) : col;
+      if ((n ? from + n : tabStop(from)) >= lineLength) break;
+      line += (needsTab ? '\t' : '') + (n ? ' '.repeat(n) : '\t');
+      col = n ? from + n : tabStop(from);
+      needsTab = n > 0;
+    }
+    out[i] = line;
+  }
+  if (next < groups.length) {
     throw new ToolError(
       T('error.snowRoom', {
         lines: lines.length,
-        capacity: Math.floor((capacity * 3) / 8),
+        capacity: Math.floor((next * 3) / 8),
         columns: lineLength,
         needed: bytes.length,
       }),
     );
   }
-  let next = 0;
-  const out = lines.map((line) => {
-    const room = snowCapacity(line, lineLength);
-    const take = Math.min(room, groups.length - next);
-    if (take <= 0) return line;
-    let extra = '\t';
-    for (let i = 0; i < take; i++) extra += ' '.repeat(groups[next + i]!) + '\t';
-    next += take;
-    return line + extra;
-  });
   return out.join('\n') + (cover.endsWith('\n') ? '\n' : '');
 }
 
