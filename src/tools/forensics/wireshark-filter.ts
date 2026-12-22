@@ -87,7 +87,7 @@ export default defineTool({
       label: 'Catch the ip.addr != trap',
       input: 'ip.addr != 10.0.0.1',
       options: { mode: 'explain' },
-      expect: 'BOTH',
+      expect: 'Wireshark 3.6',
     },
   ],
   detect({ text }) {

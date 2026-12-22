@@ -8,6 +8,7 @@ import { analyze } from './_pcap-analyze';
 import { findFlagHits } from './_pcap-extract';
 import { extractWpa } from './_wpa';
 import { mouseMoves } from './_usb-hid';
+import { buildFilter, explainFilter } from './_wireshark';
 import kerberosTool from './kerberos-extract';
 import ouiTool from './oui-lookup';
 
@@ -384,5 +385,30 @@ describe('MAC addresses in pasted output', () => {
     expect(await run('? (192.168.1.1) at 0:1b:63:84:5:e6 on en0')).toContain('00:1b:63:84:05:e6');
     expect(await run('dst=(00:00:0c:aa:bb:cc)')).toContain('00:00:0c:aa:bb:cc');
     expect(await run('0x001b638445e6')).toContain('00:1b:63:84:45:e6');
+  });
+});
+
+describe('Wireshark filters', () => {
+  it('states what != does today', () => {
+    // Wireshark 3.6 release notes: "a != b" now always has the same meaning as "!(a == b)".
+    for (const f of ['ip.addr != 10.0.0.1', 'tcp.port != 80']) {
+      const [w] = explainFilter(f).warnings;
+      expect(w).toContain('Since Wireshark 3.6 it hides x on both sides');
+    }
+  });
+
+  it('builds filters Wireshark reads as meant', () => {
+    expect(buildFilter('host fe80::1').filter).toBe('ipv6.addr == fe80::1');
+    expect(buildFilter('src host 2001:db8::1').filter).toBe('ipv6.src == 2001:db8::1');
+    expect(buildFilter('host 10.0.0.1\ntcp.port == 80 || tcp.port == 443').filter).toBe(
+      'ip.addr == 10.0.0.1 && (tcp.port == 80 || tcp.port == 443)',
+    );
+    expect(buildFilter('http.request.uri contains "rock and roll, baby" and tcp').filter).toBe(
+      'http.request.uri contains "rock and roll, baby" && tcp',
+    );
+    expect(buildFilter('tcp.port in {80, 443}').filter).toBe('tcp.port in {80, 443}');
+    expect(buildFilter('tcp port 80 and port 53').filter).toBe(
+      'tcp.port == 80 && (tcp.port == 53 || udp.port == 53)',
+    );
   });
 });

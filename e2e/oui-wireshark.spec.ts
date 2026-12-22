@@ -36,5 +36,5 @@ test('Wireshark helper explains a filter and catches the ip.addr != trap', async
   await page.locator('.input-text').fill('ip.addr != 10.0.0.1');
   const out = page.locator('.pane-out');
   await expect(out).toContainText('IPv4 address');
-  await expect(out.locator('.note-warn')).toContainText('BOTH');
+  await expect(out.locator('.note-warn')).toContainText('Wireshark 3.6');
 });

@@ -61,7 +61,6 @@ export const FIELDS: Record<string, string> = {
   'frame.len': 'frame length in bytes',
   'frame.number': 'frame number in the capture',
   'frame.time': 'frame timestamp',
-  'frame.contains': 'frame contains a byte sequence',
   'data.data': 'raw payload bytes',
 };
 
@@ -155,9 +154,11 @@ export function explainFilter(src: string): Explanation {
   }
 
   // Classic traps.
-  if (/\bip\.addr\s*!=/.test(text) || /\beth\.addr\s*!=/.test(text))
+  // Fields that hold two values per packet (source and destination).
+  const twice = /\b((?:ip|ipv6|eth)\.addr|(?:tcp|udp)\.port)\s*(?:!=|ne\b)/.exec(text)?.[1];
+  if (twice)
     warnings.push(
-      '`ip.addr != x` is true unless BOTH addresses differ — it rarely excludes a host. Use `!(ip.addr == x)`.',
+      `\`${twice} != x\` depends on the version. Since Wireshark 3.6 it hides x on both sides, like \`!(${twice} == x)\`. Before, it was true as soon as ONE side differs, so it hid almost nothing. \`!(${twice} == x)\` is right everywhere.`,
     );
   if (/(^|[^<>=!])=(?!=)/.test(text))
     warnings.push('A single `=` is not a comparison. Wireshark uses `==` (or `eq`).');
@@ -195,6 +196,8 @@ export interface BuildResult {
   warnings: string[];
 }
 
+const ipField = (v: string): string => (v.includes(':') && IP6.test(v) ? 'ipv6' : 'ip');
+
 function clause(src: string): string | null {
   const s = src.trim().replace(/\s+/g, ' ');
   if (!s) return null;
@@ -205,11 +208,11 @@ function clause(src: string): string | null {
   if (m) {
     const dir = m[1]?.startsWith('s') ? 'src' : m[1] ? 'dst' : 'addr';
     const v = s.split(/\s+/).pop()!;
-    return `ip.${dir} == ${v}`;
+    return `${ipField(v)}.${dir} == ${v}`;
   }
   // net / cidr
   m = /^net\s+(\S+)$/.exec(low);
-  if (m) return `ip.addr == ${s.split(/\s+/).pop()}`;
+  if (m) return `${ipField(m[1]!)}.addr == ${s.split(/\s+/).pop()}`;
   // proto port N  (tcp port 80 / udp dst port 53 / port 443)
   m = /^(?:(tcp|udp)\s+)?(?:(src|dst)\s+)?port\s+(\d+)$/.exec(low);
   if (m) {
@@ -246,8 +249,16 @@ function clause(src: string): string | null {
  * with `&&`. Clauses are separated by newlines, commas, or the words `and` / `&&`.
  */
 export function buildFilter(src: string): BuildResult {
-  const raw = src
-    .split(/\r?\n|,|\band\b|&&/i)
+  // Cut on the separators, but never inside a quoted string or a {set}.
+  const raw = (src.match(/"[^"\n]*"|\{[^}\n]*\}|\r?\n|,|\band\b|&&|[\s\S]/gi) ?? [])
+    .reduce<string[]>(
+      (acc, tok) => {
+        if (/^(?:\r?\n|,|and|&&)$/i.test(tok)) acc.push('');
+        else acc[acc.length - 1] += tok;
+        return acc;
+      },
+      [''],
+    )
     .map((c) => c.trim())
     .filter(Boolean);
   const clauses: BuiltClause[] = [];
@@ -257,6 +268,10 @@ export function buildFilter(src: string): BuildResult {
     if (built) clauses.push({ from: r, to: built });
     else warnings.push(`Could not turn “${r}” into a display filter.`);
   }
-  const filter = clauses.map((c) => c.to).join(' && ');
+  // A clause kept as it was may hold its own "or": in brackets, or && would split it.
+  const hasOr = (c: string) => /\|\||\bor\b/i.test(c.replace(/"[^"]*"/g, ''));
+  const filter = clauses
+    .map(({ to }) => (clauses.length > 1 && hasOr(to) && !/^\([^()]*\)$/.test(to) ? `(${to})` : to))
+    .join(' && ');
   return { filter, clauses, warnings };
 }

@@ -50,7 +50,7 @@ describe('explainFilter', () => {
 
   it('warns about the ip.addr != trap', () => {
     const ex = explainFilter('ip.addr != 10.0.0.1');
-    expect(ex.warnings.join(' ')).toContain('BOTH');
+    expect(ex.warnings.join(' ')).toContain('Wireshark 3.6');
   });
 
   it('warns that ip.addr == matches both directions', () => {
