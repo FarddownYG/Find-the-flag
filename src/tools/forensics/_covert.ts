@@ -39,6 +39,10 @@ const u16 = (b: Uint8Array, o: number) => (b[o]! << 8) | b[o + 1]!;
 const u32 = (b: Uint8Array, o: number) =>
   ((b[o]! << 24) | (b[o + 1]! << 16) | (b[o + 2]! << 8) | b[o + 3]!) >>> 0;
 
+const PAYLOAD_LENGTH = 'Payload length';
+/** Ordinary traffic has printable lengths all the time: only a text made of word characters counts. */
+const wordy = (s: string) => s.length >= 8 && /^[\w{}\-. ]+$/.test(s);
+
 /** Header field series, grouped by (source, destination, protocol). */
 export function collectSeries(frames: Frame[]): Series[] {
   const map = new Map<string, Map<string, { values: number[]; bits: number }>>();
@@ -73,6 +77,9 @@ export function collectSeries(frames: Frame[]): Series[] {
     const l4 = s.l4;
     if (l4 && l4.off + 8 <= b.length) {
       const o = l4.off;
+      // The data alone: "ping -s 102" sends an "f" whatever the headers and the padding add.
+      const header = l4.kind === 'tcp' ? (b[o + 12]! >> 4) * 4 : 8;
+      put(flow, PAYLOAD_LENGTH, Math.max(0, l4.end - o - header), 16);
       if (l4.kind === 'tcp' && o + 20 <= b.length) {
         put(flow, 'TCP Source Port', u16(b, o), 16);
         put(flow, 'TCP Destination Port', u16(b, o + 2), 16);
@@ -204,7 +211,7 @@ export function hunt(
       // A flag made of printable characters only: a stray match in binary noise is not one.
       const flag =
         findFlags(text, re, 5).find((m) => /^[\x20-\x7e]+$/.test(m.value))?.value ?? null;
-      if (!flag && pr < 0.9) continue;
+      if (!flag && (pr < 0.9 || (s.field === PAYLOAD_LENGTH && !wordy(text)))) continue;
       found = true;
       candidates.push({
         flow: s.flow,

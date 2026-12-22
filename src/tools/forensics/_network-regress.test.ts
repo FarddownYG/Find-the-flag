@@ -11,6 +11,7 @@ import { extractWpa } from './_wpa';
 import { mouseMoves } from './_usb-hid';
 import { buildFilter, explainFilter } from './_wireshark';
 import { parsePackets } from './_packet-dump';
+import covertTool from './covert-channels';
 import kerberosTool from './kerberos-extract';
 import ouiTool from './oui-lookup';
 import { OPENSSL_SESSIONS } from './_tls-fixtures-openssl';
@@ -471,5 +472,41 @@ describe('packet dumps as tools print them', () => {
       ),
     ].join('\n');
     expect(parsePackets(`${one}\n${one}`)).toEqual([packet, packet]);
+  });
+});
+
+describe('covert channels', () => {
+  const FLAG = 'flag{covert}';
+  const run = async (cap: Uint8Array) =>
+    resultToText(await covertTool.run({ bytes: cap }, { flag: '' }));
+  const withId = (id: number) => {
+    const p = ipv4(A, B, 17, cat([0, 1, 0, 2, 0, 8, 0, 0]));
+    p[5] = id;
+    return p;
+  };
+
+  it('reads captures made with tcpdump -i any (LINUX_SLL2) and on a BSD loopback', async () => {
+    // tcpdump.org link types 276 (20-byte header, protocol first) and 0 (4-byte family).
+    const sll2 = cat([8, 0, 0, 0, 0, 0, 0, 2, 0, 1, 0, 6], new Uint8Array(8));
+    for (const [link, head] of [
+      [276, sll2],
+      [0, Uint8Array.of(2, 0, 0, 0)],
+    ] as const) {
+      const cap = pcap(
+        link,
+        Array.from(ascii(FLAG), (c) => cat(head, withId(c))),
+      );
+      expect(await run(cap)).toContain(`Flag ${FLAG} in IPv4 Identification`);
+    }
+  });
+
+  it('reads a byte sent as the length of the data (ping -s)', async () => {
+    const cap = pcap(
+      101,
+      Array.from(ascii(FLAG), (c) =>
+        ipv4(A, B, 1, cat([8, 0, 0, 0, 0, 1, 0, 1], new Uint8Array(c))),
+      ),
+    );
+    expect(await run(cap)).toContain(`Flag ${FLAG} in Payload length`);
   });
 });

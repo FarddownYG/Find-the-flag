@@ -143,6 +143,17 @@ const LINKS: Record<number, Link> = {
   229: 'ip',
 };
 
+/**
+ * Link headers the frame model does not draw: BSD loopback (4 bytes) and Linux cooked v2 (20 bytes,
+ * what `tcpdump -i any` writes today). The IP packet behind them is analysed on its own.
+ */
+function innerIp(link: number, data: Uint8Array): Uint8Array | null {
+  const at = link === 276 ? 20 : link === 0 || link === 108 ? 4 : -1;
+  if (at < 0 || data.length <= at) return null;
+  const v = data[at]! >> 4;
+  return v === 4 || v === 6 ? data.subarray(at) : null;
+}
+
 export function parseInput(bytes: Uint8Array, start: StartMode, maxFrames = MAX_PACKETS): Parsed {
   if (looksLikeCapture(bytes)) {
     const cap = readCapture(bytes);
@@ -150,7 +161,9 @@ export function parseInput(bytes: Uint8Array, start: StartMode, maxFrames = MAX_
     const frames: Frame[] = [];
     let skipped = 0;
     for (const p of cap.packets) {
-      const link = LINKS[p.link];
+      const inner = innerIp(p.link, p.data);
+      const link = inner ? 'ip' : LINKS[p.link];
+      const data = inner ?? p.data;
       if (!link) {
         skipped++;
         continue;
@@ -161,9 +174,9 @@ export function parseInput(bytes: Uint8Array, start: StartMode, maxFrames = MAX_
       }
       frames.push({
         no: p.no,
-        bytes: Uint8Array.from(p.data),
-        known: new Uint8Array(p.data.length).fill(1),
-        masked: new Uint8Array(p.data.length),
+        bytes: Uint8Array.from(data),
+        known: new Uint8Array(data.length).fill(1),
+        masked: new Uint8Array(data.length),
         link,
         time: p.time,
       });
