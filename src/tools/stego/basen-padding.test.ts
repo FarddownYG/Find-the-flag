@@ -707,3 +707,15 @@ describe('big inputs', () => {
     expect(performance.now() - t0).toBeLessThan(5000);
   });
 });
+
+describe('non-ASCII hidden text', () => {
+  it('shows an accented message as text, not only as bytes', async () => {
+    // Python: "é" (c3 a9) hidden two bytes at a time in the 4 padding bits of "a" -> "YR==".
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    const lines = [...new TextEncoder().encode('éé')].flatMap((byte) =>
+      [byte >> 4, byte & 15].map((nibble) => `Y${alphabet[16 + nibble]}==`),
+    );
+    const out = await run(lines.join('\n'));
+    expect(out.some((o) => o.type === 'text' && o.value === 'éé')).toBe(true);
+  });
+});

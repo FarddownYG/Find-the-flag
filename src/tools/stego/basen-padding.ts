@@ -2,7 +2,7 @@ import { bool, defineTool, number, text, toggle } from '../../core/define';
 import { ToolError } from '../../core/errors';
 import type { Output } from '../../core/types';
 import { toolT } from '../../i18n/tool-text';
-import { isValidUtf8, printableRatio, toHex, utf8Decode, utf8Encode } from '../../lib/bytes';
+import { isValidUtf8, toHex, utf8Decode, utf8Encode } from '../../lib/bytes';
 import {
   type Analysis,
   analyze,
@@ -50,8 +50,12 @@ const layerLabel = (n: number, part: string) => T('label.layer', { n, part });
 /** The text of some bytes when they read as text (trailing zero bytes left out), else null. */
 function textOf(bytes: Uint8Array): string | null {
   const trimmed = trimZeros(bytes);
-  if (!trimmed.length || !isValidUtf8(trimmed) || printableRatio(trimmed) < 0.85) return null;
+  if (!trimmed.length || !isValidUtf8(trimmed)) return null;
   const s = utf8Decode(trimmed);
+  // Characters, not bytes: an accented letter is two bytes of one printable character.
+  const chars = [...s];
+  const printable = chars.filter((ch) => !/\p{Cc}/u.test(ch) || '\t\n\r'.includes(ch)).length;
+  if (printable < chars.length * 0.85) return null;
   return s.length > PREVIEW_TEXT
     ? s.slice(0, PREVIEW_TEXT) + T('value.cut', { count: s.length })
     : s;
