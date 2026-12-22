@@ -12,10 +12,29 @@ export const FLAG_RE = /[A-Za-z][A-Za-z0-9_-]{2,24}\{[\x21-\x7a|~]{4,200}\}/;
 export const isPrintable = (b: number): boolean =>
   (b >= 0x20 && b < 0x7f) || b === 9 || b === 10 || b === 13;
 
-/** Length of the printable ASCII run that starts at `from`. */
+/** Bytes of the UTF-8 character (not a C1 control) starting at `i`, or 0. */
+function utf8Length(b: Uint8Array, i: number): number {
+  const lead = b[i]!;
+  const length = lead >= 0xc2 && lead <= 0xdf ? 2 : lead >= 0xe0 && lead <= 0xef ? 3 : 0;
+  if (!length || (lead === 0xc2 && b[i + 1]! < 0xa0)) return 0;
+  for (let k = 1; k < length; k++) if ((b[i + k]! & 0xc0) !== 0x80) return 0;
+  return length;
+}
+
+/**
+ * Bytes of the readable run that starts at `from`: printable ASCII, then also accented and other
+ * UTF-8 characters (a run never starts on one: noise would).
+ */
 export function printableRun(b: Uint8Array, from = 0): number {
   let n = 0;
-  while (from + n < b.length && isPrintable(b[from + n]!)) n++;
+  while (from + n < b.length) {
+    if (isPrintable(b[from + n]!)) n++;
+    else {
+      const length = n ? utf8Length(b, from + n) : 0;
+      if (!length) break;
+      n += length;
+    }
+  }
   return n;
 }
 

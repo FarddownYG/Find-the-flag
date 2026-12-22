@@ -1,3 +1,4 @@
+import { printableRun } from '../stego/_lsb-classify';
 import { readFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import { lazyFile } from '../../core/prepare';
@@ -692,5 +693,13 @@ describe('big files', () => {
     const image = byType(out, 'image')[0]!.image;
     expect(image.width).toBeLessThanOrEqual(1000);
     expect(isNoPcm(readPcm(wav, walkChunks(wav)!))).toBe(false);
+  });
+});
+
+describe('accented LSB message', () => {
+  it('is not cut at the first non-ASCII letter', () => {
+    const message = new TextEncoder().encode('Bravo, voici la réponse : éléphant');
+    const stream = new Uint8Array([...message, 0, 0, 0]);
+    expect(printableRun(stream)).toBe(message.length);
   });
 });
