@@ -8370,6 +8370,8 @@
   "tool.rsa.warn.cTooLarge": "c{at} is not smaller than n: the plaintext can only be recovered modulo n.",
   "tool.rsa.warn.noModulus": "Instance{at} has no modulus n (and no p and q): ignored.",
   "tool.rsa.warn.notDivisor": "{name}{at} does not divide n: ignored.",
+  "tool.rsa.warn.wrongD": "d{at} does not match e and n (a^(e·d) ≠ a mod n): ignored.",
+  "tool.rsa.warn.wrongPhi": "φ(n){at} is not the totient of n (a^φ ≠ 1 mod n): ignored.",
   "tool.script-decode.action.open": "Open in {tool}",
   "tool.script-decode.action.openWhy": "Open in {tool} — {why}",
   "tool.script-decode.description": "Decode a Microsoft Script Encoder block (#@~^…^#~@, the output of screnc.exe) back to the JScript or VBScript it hides. 100% offline.",

@@ -8101,6 +8101,8 @@
   "tool.rsa.warn.cTooLarge": "c{at} 不小于 n：明文只能在模 n 意义下恢复。",
   "tool.rsa.warn.noModulus": "实例{at}没有模数 n（也没有 p 和 q）：已忽略。",
   "tool.rsa.warn.notDivisor": "{name}{at} 不能整除 n：已忽略。",
+  "tool.rsa.warn.wrongD": "d{at} 与 e 和 n 不匹配（a^(e·d) ≠ a mod n）：已忽略。",
+  "tool.rsa.warn.wrongPhi": "φ(n){at} 不是 n 的欧拉函数值（a^φ ≠ 1 mod n）：已忽略。",
   "tool.script-decode.action.open": "在 {tool} 中打开",
   "tool.script-decode.action.openWhy": "在 {tool} 中打开 — {why}",
   "tool.script-decode.description": "将 Microsoft Script Encoder 块（#@~^…^#~@，screnc.exe 的输出）还原为其隐藏的 JScript 或 VBScript。100% 离线。",

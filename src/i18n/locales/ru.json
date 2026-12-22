@@ -8908,6 +8908,8 @@
   "tool.rsa.warn.cTooLarge": "c{at} не меньше n: открытый текст можно восстановить только по модулю n.",
   "tool.rsa.warn.noModulus": "У экземпляра{at} нет модуля n (и нет p и q): пропущен.",
   "tool.rsa.warn.notDivisor": "{name}{at} не делит n: пропущено.",
+  "tool.rsa.warn.wrongD": "d{at} не соответствует e и n (a^(e·d) ≠ a mod n): пропущено.",
+  "tool.rsa.warn.wrongPhi": "φ(n){at} не является функцией Эйлера от n (a^φ ≠ 1 mod n): пропущено.",
   "tool.script-decode.action.open": "Открыть в {tool}",
   "tool.script-decode.action.openWhy": "Открыть в {tool} — {why}",
   "tool.script-decode.description": "Декодирует блок Microsoft Script Encoder (#@~^…^#~@, результат screnc.exe) обратно в скрытый JScript или VBScript. 100% офлайн.",

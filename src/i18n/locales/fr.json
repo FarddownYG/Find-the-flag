@@ -8370,6 +8370,8 @@
   "tool.rsa.warn.cTooLarge": "c{at} n'est pas plus petit que n : le clair ne peut être retrouvé que modulo n.",
   "tool.rsa.warn.noModulus": "L'instance{at} n'a pas de module n (ni p et q) : ignorée.",
   "tool.rsa.warn.notDivisor": "{name}{at} ne divise pas n : ignoré.",
+  "tool.rsa.warn.wrongD": "d{at} ne correspond pas à e et n (a^(e·d) ≠ a mod n) : ignoré.",
+  "tool.rsa.warn.wrongPhi": "φ(n){at} n'est pas l'indicatrice de n (a^φ ≠ 1 mod n) : ignoré.",
   "tool.script-decode.action.open": "Ouvrir dans {tool}",
   "tool.script-decode.action.openWhy": "Ouvrir dans {tool} — {why}",
   "tool.script-decode.description": "Décode un bloc Microsoft Script Encoder (#@~^…^#~@, la sortie de screnc.exe) pour retrouver le JScript ou le VBScript qu'il cache. 100 % hors ligne.",

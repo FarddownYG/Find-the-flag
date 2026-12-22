@@ -174,6 +174,23 @@ export function parseInput(text: string): { insts: Inst[]; warnings: string[] } 
     }
     if (inst.p !== undefined && inst.q === undefined && n % inst.p === 0n) inst.q = n / inst.p;
     if (inst.q !== undefined && inst.p === undefined && n % inst.q === 0n) inst.p = n / inst.q;
+    // a^phi = 1 and a^(e*d) = a (mod n) hold for the real key: a wrong value would "decrypt" to noise.
+    const a = [2n, 3n, 5n, 7n].find((x) => gcd(x, n) === 1n);
+    if (a !== undefined && inst.phi !== undefined && modPow(a, inst.phi, n) !== 1n) {
+      warnings.push(T('warn.wrongPhi', { at }));
+      delete inst.phi;
+    }
+    if (a !== undefined && inst.d !== undefined && inst.e !== undefined) {
+      if (modPow(modPow(a, inst.d, n), inst.e, n) !== a % n) {
+        warnings.push(T('warn.wrongD', { at }));
+        delete inst.d;
+      }
+    }
+    // p, q, dp and dq without e: dp and dq are the inverses of e modulo p - 1 and q - 1.
+    if (inst.e === undefined && inst.p && inst.q && inst.dp && inst.dq) {
+      const e = modInv(inst.dp, inst.p - 1n);
+      if (e !== null && e === modInv(inst.dq, inst.q - 1n)) inst.e = e;
+    }
     if (inst.c !== undefined && inst.c >= n) {
       warnings.push(T('warn.cTooLarge', { at }));
     }

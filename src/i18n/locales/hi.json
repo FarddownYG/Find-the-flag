@@ -8370,6 +8370,8 @@
   "tool.rsa.warn.cTooLarge": "c{at} n से छोटा नहीं है: प्लेनटेक्स्ट सिर्फ़ मॉड्यूलो n ही वापस मिल सकता है।",
   "tool.rsa.warn.noModulus": "इंस्टेंस{at} में मॉड्यूलस n नहीं है (न p और q): छोड़ दिया गया।",
   "tool.rsa.warn.notDivisor": "{name}{at} n को विभाजित नहीं करता: छोड़ दिया गया।",
+  "tool.rsa.warn.wrongD": "d{at}, e और n से मेल नहीं खाता (a^(e·d) ≠ a mod n): छोड़ा गया।",
+  "tool.rsa.warn.wrongPhi": "φ(n){at} n का totient नहीं है (a^φ ≠ 1 mod n): छोड़ा गया।",
   "tool.script-decode.action.open": "{tool} में खोलें",
   "tool.script-decode.action.openWhy": "{tool} में खोलें — {why}",
   "tool.script-decode.description": "Microsoft Script Encoder ब्लॉक (#@~^…^#~@, screnc.exe का आउटपुट) को डिकोड करके उसमें छिपा JScript या VBScript वापस पाएँ। 100% ऑफ़लाइन।",
