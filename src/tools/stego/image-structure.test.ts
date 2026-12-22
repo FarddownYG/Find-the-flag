@@ -144,6 +144,16 @@ describe('PNG: chunks and hidden data', () => {
     expect(sampleText).toContain('Un message caché');
   });
 
+  it('extracts the bytes hidden after the last row of pixels', () => {
+    // 2x2 RGB PNG built with Python zlib: 14 bytes of rows, then "FTF{behind}" in the same stream.
+    const png = Buffer.from(
+      '89504e470d0a1a0a0000000d4948445200000002000000020802000000fdd49a730000002149444154789c636064626661656364e7e0fcf5eb975b885b75526a46665e4a2d004150075f9b4902e10000000049454e44ae426082',
+      'hex',
+    );
+    const f = files(run(new Uint8Array(png), 'x.png')).find((x) => x.name === 'x-after-pixels.bin');
+    expect(f && Buffer.from(f.data).toString()).toBe('FTF{behind}');
+  });
+
   it('extracts data after IEND byte for byte', () => {
     const png = pngOf(10, 10);
     const hidden = utf8Encode('flag{after_iend}');

@@ -23,6 +23,7 @@ import {
   type Ihdr,
   type IhdrRepair,
   idatData,
+  inflateCapped,
   inflatedSize,
   parsePng,
   type PngChunk,
@@ -311,6 +312,8 @@ function analysePng(bytes: Uint8Array, name: string | undefined): Output[] {
       warn(T('note.cropped', { count: rows, height: ihdr.height }));
     } else if (rawSize > expected) {
       warn(T('note.extraData', { count: rawSize, expected }));
+      const data = inflateCapped(idat, rawSize).data.slice(expected);
+      files.push({ name: `${stem}-after-pixels.bin`, data, note: formatSize(data.length) });
     } else if (rawSize < expected) {
       warn(T('note.shortData', { count: rawSize, expected }));
     }
