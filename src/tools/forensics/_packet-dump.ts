@@ -12,6 +12,12 @@ const T = toolT('packet-decode');
 export const MAX_INPUT_CHARS = 1_000_000;
 export const MAX_PACKETS = 100;
 
+/** Largest offset "*" rows are written out for: the size of an IP packet. */
+const MAX_FRAME = 0x10000;
+
+/** The line tcpdump -X prints above each packet ("12:00:00.000000 IP 10.0.0.1.1 > ..."). */
+const TCPDUMP_LINE = /^\s*(?:\d{4}-\d\d-\d\d )?\d\d:\d\d:\d\d\.\d+ .*$|^\s+\S+ > \S+: .*$/;
+
 const HEX_TOKEN = /^(?:[0-9a-fA-F?]{2})+$/;
 
 /** A masked byte ("??" in the dump): a value the challenge hides. */
@@ -123,9 +129,19 @@ function plainBlock(block: string): number[] {
 /** Is this block a dump with offsets? Returns the packets if so. */
 function offsetBlock(lines: string[]): number[][] | null {
   const parsed: OffsetLine[] = [];
+  let squeezed = false;
   for (const l of lines) {
+    const last = parsed[parsed.length - 1];
+    if (l.trim() === '*' && last) {
+      squeezed = true;
+      continue;
+    }
     const p = splitOffset(l);
     if (!p) return null;
+    // hexdump and od print "*" in place of rows equal to the one above: write them out again.
+    if (squeezed && last && p.offset <= MAX_FRAME)
+      for (let o = last.offset + 16; o < p.offset; o += 16) parsed.push({ ...last, offset: o });
+    squeezed = false;
     parsed.push(p);
   }
   if (parsed[0]!.offset !== 0) return null;
@@ -186,7 +202,7 @@ export function parseMaskedPackets(input: string): MaskedPacket[] {
   const blocks = input
     .replace(/\r\n?/g, '\n')
     .split(/\n[ \t]*\n/)
-    .map((b) => b.split('\n').filter((l) => l.trim() !== ''))
+    .map((b) => b.split('\n').filter((l) => l.trim() !== '' && !TCPDUMP_LINE.test(l)))
     .filter((ls) => ls.length > 0);
   if (blocks.length === 0) throw new ToolError(T('error.empty'));
   const packets: number[][] = [];

@@ -10,6 +10,7 @@ import { findFlagHits } from './_pcap-extract';
 import { extractWpa } from './_wpa';
 import { mouseMoves } from './_usb-hid';
 import { buildFilter, explainFilter } from './_wireshark';
+import { parsePackets } from './_packet-dump';
 import kerberosTool from './kerberos-extract';
 import ouiTool from './oui-lookup';
 import { OPENSSL_SESSIONS } from './_tls-fixtures-openssl';
@@ -439,5 +440,36 @@ describe('TLS 1.2 sessions recorded with OpenSSL', () => {
     const text = await run(cap, '');
     expect(text).toContain('unknown cipher suite 0xc09c');
     expect(text).not.toContain('No TLS session');
+  });
+});
+
+describe('packet dumps as tools print them', () => {
+  const packet = cat(
+    ipv4(A, B, 17, cat([0, 1, 0, 2, 0, 92, 0, 0], new Uint8Array(80), ascii('done'))),
+  );
+  const row = (i: number, sep: string) =>
+    Array.from(packet.subarray(i, i + 16), (b) => b.toString(16).padStart(2, '0')).join(sep);
+
+  it('writes the "*" rows of hexdump -C out again', () => {
+    // hexdump(1): without -v, "*" stands for any number of rows identical to the row above.
+    const dump = [
+      `00000000  ${row(0, ' ')}  |E..p....@.......|`,
+      `00000010  ${row(16, ' ')}  |.........\\......|`,
+      `00000020  ${row(32, ' ')}  |................|`,
+      '*',
+      `00000060  ${row(96, ' ')}  |............done|`,
+      '00000070',
+    ].join('\n');
+    expect(parsePackets(dump)).toEqual([packet]);
+  });
+
+  it('skips the summary line tcpdump -X prints above each packet', () => {
+    const one = [
+      '12:00:00.000000 IP 10.0.0.1.1 > 10.0.0.2.2: UDP, length 84',
+      ...[0, 16, 32, 48, 64, 80, 96].map(
+        (i) => `\t0x${i.toString(16).padStart(4, '0')}:  ${row(i, '')}  ................`,
+      ),
+    ].join('\n');
+    expect(parsePackets(`${one}\n${one}`)).toEqual([packet, packet]);
   });
 });
