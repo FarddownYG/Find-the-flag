@@ -45,7 +45,7 @@ function decodeField(value: string, encoding: 'text' | 'hex', what: string): Uin
   }
   const out: number[] = [];
   for (let i = 0; i < value.length; i++) {
-    const c = value[i]!;
+    const c = String.fromCodePoint(value.codePointAt(i)!);
     if (c === '\\' && i + 1 < value.length) {
       const n = value[i + 1]!;
       if (n === 'x' && /^[0-9a-f]{2}$/i.test(value.slice(i + 2, i + 4))) {
@@ -62,6 +62,7 @@ function decodeField(value: string, encoding: 'text' | 'hex', what: string): Uin
     }
     // Encode this character as UTF-8.
     for (const byte of utf8Encode(c)) out.push(byte);
+    i += c.length - 1;
   }
   return Uint8Array.from(out);
 }

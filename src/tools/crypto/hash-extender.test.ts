@@ -162,3 +162,18 @@ describe('the tool', () => {
     }
   });
 });
+
+describe('text fields', () => {
+  it('encodes characters outside the BMP as UTF-8', () => {
+    const r = run('&n=😀é', {
+      digest: 'd94116cb1272e744e0b0a15201b8ca87402049a60206024a39bd4ac516697677',
+      original: 'user=guest',
+      keyLenMin: 6,
+      keyLenMax: 6,
+    });
+    // Python: hashlib.sha256(b'SECRET' + forged message)
+    expect(table(r).rows[0]![1]).toBe(
+      '23e39132f9658267ac955158215efb2972372373461a50a3d408577574db8909',
+    );
+  });
+});
