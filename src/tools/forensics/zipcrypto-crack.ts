@@ -490,7 +490,8 @@ export default defineTool({
     if (targets.length === 0) {
       out.push({
         type: 'note',
-        level: aesCount > 0 ? 'error' : 'info',
+        // An answer about the archive, not a failure of the run.
+        level: aesCount > 0 ? 'warn' : 'info',
         text: aesCount > 0 ? T('note.onlyAes') : T('note.nothing'),
       });
       return out;

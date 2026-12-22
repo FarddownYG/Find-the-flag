@@ -62,6 +62,12 @@ describe('zipcrypto-crack', () => {
     expect(text).toContain('FTF{deflate_plaintext_archive}');
   }, 60000);
 
+  it('an AES-only archive gets a warning, not the red error of a failed run', async () => {
+    const out = await tool.run(bytesInput('zipcrack-aes.zip') as never, DEFAULTS as never);
+    const levels = out.flatMap((o) => (o.type === 'note' ? [o.level] : []));
+    expect(levels).toEqual(['warn', 'warn']);
+  });
+
   it('detects WinZip AES and refuses to attack it', async () => {
     const text = await run('zipcrack-aes.zip', { known: fileInput('zipcrack-note.txt') });
     expect(text).toContain('AES');
