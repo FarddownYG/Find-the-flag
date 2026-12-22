@@ -14,6 +14,7 @@ import {
   toDecimal,
 } from './_exif';
 import { parseGif } from './_gif';
+import { riffChunks, webpMetadataAsJpeg } from './_image-analyzer-layout';
 import { jpegComments, isSof, parseJpeg } from './_jpeg';
 import { pdfInfoEntries } from './_pdf-info';
 import { parsePng, pngTexts, pngTime } from './_png';
@@ -151,8 +152,10 @@ const asNumber = (v: unknown): number | null => {
 function gpsAltitude(g: Record<string, unknown>): string | undefined {
   const n = asNumber(g.GPSAltitude);
   if (n === null) return undefined;
-  const ref = g.GPSAltitudeRef;
-  const below = ref === 1 || ref === '1' || (isRecord(ref) && Object.values(ref).includes(1));
+  // A BYTE in EXIF (the reader hands over a one-byte array), text in XMP. 1 = below sea level, and
+  // 3 = below the ellipsoid (EXIF 3.0).
+  const ref = Number(bytesOfLike(g.GPSAltitudeRef)?.[0] ?? g.GPSAltitudeRef);
+  const below = ref === 1 || ref === 3;
   return `${Math.round((below ? -n : n) * 100) / 100} m`;
 }
 
@@ -322,10 +325,14 @@ export default defineTool({
     const jpeg = parseJpeg(bytes);
     const gif = parseGif(bytes);
 
+    // exifr reads no WebP: hand it the EXIF and XMP chunks wrapped in a minimal JPEG.
+    const isWebp = latin1Decode(bytes.subarray(0, 12)).replace(/^RIFF[\s\S]{4}/, '') === 'WEBP';
+    const readable = isWebp ? webpMetadataAsJpeg(bytes, riffChunks(bytes)) : bytes;
+
     let raw: unknown;
     let parseError: string | null = null;
     try {
-      raw = await exifr.parse(bytes, PARSE_OPTIONS);
+      if (readable) raw = await exifr.parse(readable, PARSE_OPTIONS);
     } catch (e) {
       parseError = e instanceof Error ? e.message : String(e);
     }
@@ -521,7 +528,7 @@ export default defineTool({
     // ---- thumbnail
     let thumb: Uint8Array | undefined;
     try {
-      thumb = await exifr.thumbnail(bytes);
+      if (readable) thumb = await exifr.thumbnail(readable);
     } catch (e) {
       out.push({
         type: 'note',

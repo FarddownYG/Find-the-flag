@@ -172,7 +172,7 @@ export interface RiffChunk {
 }
 
 /** Top-level chunks of a RIFF/WebP file, stopping at the first one that does not fit. */
-function riffChunks(b: Uint8Array): RiffChunk[] {
+export function riffChunks(b: Uint8Array): RiffChunk[] {
   const out: RiffChunk[] = [];
   const end = Math.min(b.length, 8 + u32le(b, 4));
   for (let off = 12; off + 8 <= end;) {

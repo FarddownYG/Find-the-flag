@@ -74,16 +74,22 @@ function utf16(b: Uint8Array, le: boolean): string {
 
 /**
  * EXIF UserComment (also GPSProcessingMethod / GPSAreaInformation): an 8-byte charset id, then
- * the text. UNICODE is UCS-2 in the byte order of the TIFF block; pass it when it is known.
+ * the text. UNICODE is UCS-2, normally in the byte order of the TIFF block; pass it when known.
  */
 export function decodeUserComment(b: Uint8Array, littleEndian?: boolean): string {
   const id = latin1Decode(b.subarray(0, 8));
   const body = b.subarray(8);
   if (id.startsWith('ASCII')) return stripNul(latin1Decode(body));
   if (id.startsWith('UNICODE')) {
-    // Byte order unknown (exifr hands over bare bytes): guess from where the zero bytes are.
-    const le = littleEndian ?? (body.length > 1 && body[1] === 0 && body[0] !== 0);
-    return utf16(body, le);
+    // Writers do not agree on the byte order (piexif always writes big-endian text, even in a
+    // little-endian file), so the zero bytes decide; the TIFF order only settles a tie.
+    if (body[0] === 0xff && body[1] === 0xfe) return utf16(body.subarray(2), true);
+    if (body[0] === 0xfe && body[1] === 0xff) return utf16(body.subarray(2), false);
+    let highFirst = 0;
+    for (let i = 0; i + 1 < body.length; i += 2) {
+      highFirst += Number(body[i] === 0) - Number(body[i + 1] === 0);
+    }
+    return utf16(body, highFirst === 0 ? (littleEndian ?? false) : highFirst < 0);
   }
   if (id.startsWith('JIS'))
     return `${T('value.jis-comment', { count: body.length })} ${stripNul(latin1Decode(body))}`;
@@ -117,6 +123,7 @@ export function fmtValue(key: string, v: unknown): string {
       ? `<${bytes.length} bytes> ${toHex(bytes.subarray(0, 16), ' ')} …`
       : toHex(bytes, ' ');
   }
+  if (v instanceof Uint16Array || v instanceof Uint32Array) return Array.from(v).join(', ');
   if (Array.isArray(v)) {
     return v.every((x) => x === null || typeof x !== 'object')
       ? v.map((x) => fmtValue(key, x)).join(', ')
@@ -147,7 +154,8 @@ export function toDecimal(
   if (typeof value === 'number') abs = value;
   else if (Array.isArray(value) && value.length && value.every((x) => typeof x === 'number')) {
     const [d = 0, m = 0, s = 0] = value as number[];
-    abs = Math.abs(d) + m / 60 + s / 3600;
+    // Some cameras write 0/0 for the minutes or seconds they do not know: count those as 0.
+    abs = Math.abs(d) + (Number.isNaN(m) ? 0 : m) / 60 + (Number.isNaN(s) ? 0 : s) / 3600;
     if (d < 0) abs = -abs;
   } else if (typeof value === 'string') {
     const m = /^\s*(\d+(?:\.\d+)?)(?:,(\d+(?:\.\d+)?))?(?:,(\d+(?:\.\d+)?))?\s*([NSEW])?\s*$/i.exec(

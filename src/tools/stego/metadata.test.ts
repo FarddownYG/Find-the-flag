@@ -271,3 +271,40 @@ describe('EXIF / metadata: PDF cross-link', () => {
     });
   });
 });
+
+/** Files written by Pillow (EXIF block built from the values in each test title). */
+describe('files from another writer', () => {
+  const fromHex = (hex: string) => Uint8Array.from(hex.match(/../g)!, (h) => parseInt(h, 16));
+  const WEBP =
+    '52494646f000000057454250565038580a000000080000000100000100005650384c110000002f0140000007d0b12614b9ff8188e87f000045584946b80000004d4d002a000000080002010e00020000000b0000002688250004000000010000003200000000666c61677b776562707d000000060001000200000002530000000002000500000003000000800003000200000002570000000004000500000003000000980005000100000001010000000006000500000001000000b00000000000000021000000010000003300000001000002cd000000140000004600000001000000280000000100000000000000010000034900000002';
+
+  it('reads the EXIF of a WebP: 33°51′35.85″S 70°40′W, 420.5 m below sea level', async () => {
+    const out = await run(fromHex(WEBP));
+    const map = out.find((o) => o.type === 'map');
+    if (map?.type !== 'map') throw new Error('no map');
+    expect(map.lat).toBeCloseTo(-33.8599583, 6);
+    expect(map.lon).toBeCloseTo(-70.6666667, 6);
+    expect(map.altitude).toBe('-420.5 m');
+    expect(kv(out, 'Software and text').get('ImageDescription')).toBe('flag{webp}');
+  });
+
+  it('counts 0/0 seconds as 0 instead of dropping the position', async () => {
+    // The same block with the seconds of the latitude (717/20) turned into 0/0.
+    const at = WEBP.indexOf('000002cd00000014');
+    expect(at).toBeGreaterThan(0);
+    const out = await run(fromHex(`${WEBP.slice(0, at)}0000000000000000${WEBP.slice(at + 16)}`));
+    const map = out.find((o) => o.type === 'map');
+    if (map?.type !== 'map') throw new Error('no map');
+    expect(map.lat).toBeCloseTo(-33.85, 6);
+  });
+
+  it('reads a UNICODE comment whatever the byte order of the file says (piexif)', () => {
+    const id = latin1Encode('UNICODE\0');
+    const be = concatBytes(id, fromHex('0066006c00610067007b00e9007d')); // "flag{é}" in UTF-16BE
+    const le = concatBytes(id, fromHex('66006c00610067007b00e9007d00'));
+    for (const order of [true, false, undefined]) {
+      expect(decodeUserComment(be, order)).toBe('flag{é}');
+      expect(decodeUserComment(le, order)).toBe('flag{é}');
+    }
+  });
+});
