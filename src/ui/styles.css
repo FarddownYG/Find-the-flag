@@ -1543,6 +1543,12 @@ th[aria-sort='descending'] .th-btn {
   color: var(--mute);
   font-size: var(--fs-0);
 }
+/* The language names are in five scripts: without the Noto fallbacks here, the system font draws
+   the Chinese and Hindi ones and an English page does not download 350 KB of fonts for them. */
+.lang,
+.lang-icon {
+  font-family: 'Martian Mono Variable', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
 .lang-icon {
   font-stretch: 87.5%;
   letter-spacing: -0.04em;
@@ -1851,6 +1857,8 @@ th[aria-sort='descending'] .th-btn {
 }
 .res-name {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-weight: 600;
 }
 .res-link:hover .res-name {
