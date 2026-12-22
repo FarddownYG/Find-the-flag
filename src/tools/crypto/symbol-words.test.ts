@@ -131,3 +131,11 @@ describe('symbol-word decoder — edge cases', () => {
     expect(() => run('x y z w v u t s x y z w v u t s')).not.toThrow(); // 6 distinct, no crash
   });
 });
+
+describe('symbol-words vocabulary display', () => {
+  it('shows non-ASCII symbols and accented words as typed', () => {
+    const out = run('α été α été α été');
+    const table = out.find((o) => o.type === 'table');
+    expect(table?.type === 'table' && table.rows.map((r) => r[0])).toEqual(['α', 'été']);
+  });
+});

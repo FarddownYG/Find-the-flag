@@ -31,6 +31,8 @@ const KIND_KEY: Record<BaseInfo['kind'], string> = {
 const MAX_VOCAB_ROWS = 300;
 const MAX_TEXT = 20_000;
 const show = (s: string) => s.replace(/[^\x20-\x7e]/g, '·');
+/** A vocabulary token is the user's own word or symbol: only invisible characters are hidden. */
+const showToken = (s: string) => s.replace(/\p{C}/gu, '·');
 
 /** Parse the "token=digit token=digit" lock option into token→digit, ignoring unknown tokens. */
 function parseLocks(spec: string, vocab: Vocab, n: number): Map<number, number> {
@@ -164,7 +166,7 @@ export default defineTool({
     const idOf = new Map(vocab.distinct.map((t, i) => [t, i]));
     const vocabRows = vocab.distinct
       .slice(0, MAX_VOCAB_ROWS)
-      .map((t) => [show(t), vocab.freq.get(t) ?? 0]);
+      .map((t) => [showToken(t), vocab.freq.get(t) ?? 0]);
     out.push({
       type: 'table',
       label: T('label.vocab'),
@@ -263,7 +265,7 @@ export default defineTool({
       out.push({ type: 'note', level: 'warn', text: T('note.unsure') });
 
     // Mapping table + a button to lock it, so the user can edit a digit and re-run respecting it.
-    const mapRows = vocab.distinct.map((t, i) => [show(t), primary.value[i]!]);
+    const mapRows = vocab.distinct.map((t, i) => [showToken(t), primary.value[i]!]);
     out.push({
       type: 'table',
       label: T('label.mapping'),
