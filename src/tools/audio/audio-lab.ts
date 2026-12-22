@@ -1,5 +1,6 @@
 import { defineTool, text } from '../../core/define';
 import { ToolError } from '../../core/errors';
+import { isRiffWave } from '../../core/wav';
 import type { AudioInput, Output } from '../../core/types';
 import { t } from '../../i18n';
 import { toolT } from '../../i18n/tool-text';
@@ -480,6 +481,9 @@ export default defineTool({
       expect: 'Output: 16000 Hz · mono · 2.40 s',
     },
   ],
+  detect({ bytes }) {
+    return isRiffWave(bytes) ? { score: 0.35 } : null;
+  },
   run(audio, { chain }) {
     const first = audio.channels[0];
     if (!first || first.length === 0) throw new ToolError(T('error.noSamples'));

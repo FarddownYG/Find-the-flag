@@ -40,10 +40,24 @@ export default defineTool({
   detect({ text }) {
     const t = text?.trim() ?? '';
     if (t.length < 8 || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(t.replace(/\s+/g, ''))) return null;
-    // Digits only (char codes in decimal or octal, 0/1 binary, a big number) are not Base64.
-    if (/^[\d\s]+$/.test(t)) return null;
-    const len = t.replace(/\s+/g, '').length;
-    const score = len % 4 === 0 || !t.includes('=') ? 0.8 : 0.5;
+    // Digits only (char codes in decimal or octal, 0/1 binary, a big number) are not Base64,
+    // nor are "20-8-5" letter numbers or a UUID.
+    if (/^[\d\s-]+$/.test(t) || /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(t)) return null;
+    // Wrapped Base64 has lines of one length, the last one shorter: anything else with spaces
+    // in it is words.
+    const lines = t.split(/\s+/);
+    const width = lines[0]!.length;
+    if (lines.length > 1) {
+      const last = lines[lines.length - 1]!.length;
+      if (width < 8 || last > width || lines.slice(0, -1).some((l) => l.length !== width))
+        return null;
+    }
+    const body = lines.join('');
+    const len = body.length;
+    if (body.replace(/=+$/, '').length % 4 === 1) return null; // no Base64 has this length
+    // One-case hexadecimal or letters: possible, but hex, a hash or a cipher is likelier.
+    const oneCase = /^(?:[\da-f]+|[\dA-F]+|[A-Z]+|[a-z]+)$/.test(body);
+    const score = oneCase ? 0.3 : len % 4 === 0 || !t.includes('=') ? 0.8 : 0.5;
     return { score, options: { mode: 'decode' }, reason: T('detect.charset') };
   },
   run({ bytes }, { mode, alphabet, pad }) {

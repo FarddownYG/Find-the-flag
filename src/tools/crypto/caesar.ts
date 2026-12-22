@@ -63,6 +63,16 @@ export default defineTool({
       expect: 'flag{caesar}',
     },
   ],
+  detect({ text }) {
+    // flag{...} or xxxCTF{...} once its letters are shifted ("synt{...}", "iodj{...}").
+    const m = /(?:^|[^A-Za-z])([A-Za-z]{3,12})\{[^{}\s]{2,200}\}/.exec(text?.slice(0, 4096) ?? '');
+    if (!m) return null;
+    for (let shift = 1; shift < 26; shift++) {
+      if (/^(?:flag|[a-z]*ctf|htb|thm|ftf)$/i.test(rotate(m[1]!, shift, 'letters')))
+        return { score: 0.9, options: { mode: 'shift', shift } };
+    }
+    return null;
+  },
   run(text, { mode, alphabet, shift }) {
     if (mode === 'shift') return [{ type: 'text', value: rotate(text, shift, alphabet) }];
     const span = alphabet === 'rot47' ? 94 : 26;

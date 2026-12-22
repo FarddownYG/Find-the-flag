@@ -247,6 +247,11 @@ export default defineTool({
       expect: '512',
     },
   ],
+  detect({ text }) {
+    return text && /-----BEGIN (?:X509 |TRUSTED )?CERTIFICATE-----/.test(text)
+      ? { score: 0.95 }
+      : null;
+  },
   async run(text, { crack }) {
     const { certs, hasPrivateKey } = parseInput(text);
     const now = Date.now();

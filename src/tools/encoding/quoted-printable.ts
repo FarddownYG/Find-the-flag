@@ -173,8 +173,11 @@ export function looksLikeQp(text: string): boolean {
       escapes++;
       const b = parseInt(m[1], 16);
       if (b < 0x20 || b === 0x3d || b >= 0x7f) typical++;
-    } else if (m[0].length > 1) soft++;
-    else return false; // an "=" that is neither: ordinary text
+    } else if (m[0].length > 1) {
+      // "...cQ=" ending a line of whole Base64 groups (a PEM key) is padding, not a soft break.
+      const line = text.slice(text.lastIndexOf('\n', m.index) + 1, m.index + 1);
+      if (line.length < 16 || line.length % 4 || !/^[A-Za-z0-9+/]+=$/.test(line)) soft++;
+    } else return false; // an "=" that is neither: ordinary text
   }
   if (/^(?:=[0-9A-F]{2})+$/.test(text.trim()) && escapes >= 4) return true;
   if (soft >= 1) return true;

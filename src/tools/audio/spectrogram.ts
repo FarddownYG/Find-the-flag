@@ -1,5 +1,6 @@
 import { defineTool, number, select, toggle } from '../../core/define';
 import { ToolError } from '../../core/errors';
+import { isRiffWave } from '../../core/wav';
 import type { Output, RgbaImage } from '../../core/types';
 import { rateInfoOf, type RateInfo } from '../../core/audio-rate';
 import { toolT } from '../../i18n/tool-text';
@@ -406,6 +407,9 @@ export default defineTool({
       expect: 'Channels: 1 (mono)',
     },
   ],
+  detect({ bytes }) {
+    return isRiffWave(bytes) ? { score: 0.5 } : null;
+  },
   run(audio, o) {
     const first = audio.channels[0];
     if (!first || first.length === 0) throw new ToolError(T('error.noSamples'));

@@ -136,6 +136,13 @@ export default defineTool({
       expect: 'bcrypt',
     },
   ],
+  detect({ text }) {
+    // user:$6$salt$hash:19000:0:99999:7::: (or passwd's user:hash:uid:gid:...)
+    return text &&
+      /^[^:\s]+:\$(?:apr1|2[aby]|[15672y])\$[^:\s]+:\d*:\d*:/m.test(text.slice(0, 65536))
+      ? { score: 0.95 }
+      : null;
+  },
   async run(text, { crack, wordlist }): Promise<Output[]> {
     const entries = parse(text);
     if (entries.length === 0) throw new ToolError(T('error.none'));

@@ -1,6 +1,7 @@
 import { bool, defineTool, number } from '../../core/define';
 import { ToolError } from '../../core/errors';
 import type { Output } from '../../core/types';
+import { isRiffWave } from '../../core/wav';
 import { toolT } from '../../i18n/tool-text';
 import { mixToMono, quantile } from './_dsp';
 import { hannWindow } from './_fft';
@@ -228,6 +229,9 @@ export default defineTool({
       expect: '0123456789*#',
     },
   ],
+  detect({ bytes }) {
+    return isRiffWave(bytes) ? { score: 0.4 } : null;
+  },
   run(audio, { frameMs, silenceDb, strict }) {
     if (audio.sampleRate < 4000) {
       throw new ToolError(T('error.lowRate', { rate: audio.sampleRate }));

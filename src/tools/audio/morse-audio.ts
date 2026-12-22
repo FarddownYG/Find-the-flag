@@ -1,6 +1,7 @@
 import { defineTool, number } from '../../core/define';
 import { ToolError } from '../../core/errors';
 import type { Output } from '../../core/types';
+import { isRiffWave } from '../../core/wav';
 import { toolT } from '../../i18n/tool-text';
 import { kmeans1d, median, mixToMono, round } from './_dsp';
 import { Fft, hannWindow } from './_fft';
@@ -297,6 +298,9 @@ export default defineTool({
       expect: '..-. .-.. .- --.',
     },
   ],
+  detect({ bytes }) {
+    return isRiffWave(bytes) ? { score: 0.4 } : null;
+  },
   run(audio, { tone, wpm }) {
     const mono = mixToMono(audio.channels);
     if (mono.length < audio.sampleRate * 0.1) {
