@@ -13,6 +13,12 @@ const value = (code: string): unknown => runInNewContext(code, { x: 1 });
 const rules = (code: string): PeelRule[] =>
   peel(code).rounds.flatMap((r) => r.steps.map((s) => s.rule));
 
+describe('hostile nesting', () => {
+  it('survives thousands of nested templates', () => {
+    expect(() => peel('`${'.repeat(100_000))).not.toThrow();
+  });
+});
+
 describe('decodeJsString agrees with the JavaScript engine', () => {
   const bodies = [
     'plain',

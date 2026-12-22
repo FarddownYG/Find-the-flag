@@ -120,27 +120,31 @@ function scanString(src: string, i: number): { end: number; closed: boolean } {
   return { end: src.length, closed: false };
 }
 
+const MAX_NESTED = 200;
+
 /** End of the template literal that opens at `i` (exclusive); `${…}` parts are skipped whole. */
-function scanTemplate(src: string, i: number): number {
+function scanTemplate(src: string, i: number, nested = 0): number {
+  // Deeper than any real script: the rest is taken as one literal rather than overflowing.
+  if (nested > MAX_NESTED) return src.length;
   let j = i + 1;
   while (j < src.length) {
     const c = src[j]!;
     if (c === '\\') j += 2;
     else if (c === '`') return j + 1;
-    else if (c === '$' && src[j + 1] === '{') j = skipExpression(src, j + 2);
+    else if (c === '$' && src[j + 1] === '{') j = skipExpression(src, j + 2, nested);
     else j++;
   }
   return src.length;
 }
 
 /** From just after `${` to just after the matching `}`. */
-function skipExpression(src: string, i: number): number {
+function skipExpression(src: string, i: number, nested: number): number {
   let depth = 1;
   let j = i;
   while (j < src.length) {
     const c = src[j]!;
     if (c === '"' || c === "'") j = scanString(src, j).end;
-    else if (c === '`') j = scanTemplate(src, j);
+    else if (c === '`') j = scanTemplate(src, j, nested + 1);
     else if (c === '/' && src[j + 1] === '/') {
       while (j < src.length && !isLineBreak(src.charCodeAt(j))) j++;
     } else if (c === '/' && src[j + 1] === '*') {
