@@ -312,6 +312,17 @@ function makeCandidate(
   };
 }
 
+/**
+ * Extra score of a reading that follows a known layout exactly (it uses every hidden character,
+ * on its own boundaries) and gives clean text. Guessing readings (Morse, odd bases) turn the same
+ * stream into plausible-looking capitals, which the English score alone cannot tell apart.
+ */
+const EXACT = 60;
+
+/** Text without control characters (tabs and line breaks aside) or invalid code points. */
+const CLEAN_TEXT = /^(?:[\t\n\r]|[^\p{Cc}\p{Cn}\p{Co}\p{Cs}\uFFFD])+$/u;
+const isClean = (value: string) => CLEAN_TEXT.test(value);
+
 /** Smallest m with k^m >= limit (digits needed per value). */
 function digitsNeeded(k: number, limit: number): number {
   let m = 1;
@@ -393,7 +404,18 @@ function decodeBaseK(
             );
           } else {
             const bytes = Uint8Array.from(values);
-            out.push(makeCandidate(family, detail, utf8Decode(bytes), bytes, rest, frame.limit));
+            const found = makeCandidate(
+              family,
+              detail,
+              utf8Decode(bytes),
+              bytes,
+              rest,
+              frame.limit,
+            );
+            // Two symbols, 8 bits per byte, nothing left over, clean UTF-8: the plain bit layout.
+            const plain = k === 2 && frame.kind === 'byte' && !rest && !little;
+            if (plain && bytes.length >= 4 && isClean(found.text)) found.score += EXACT;
+            out.push(found);
           }
         }
       }
@@ -488,6 +510,16 @@ export function decodeAll(text: string): Candidate[] {
       }
     }
     weigh(out, from, c330.length, hidden.length);
+    // Every hidden character is one of the four, in whole units: the byte reading if it is
+    // clean, else the 16-bit one.
+    if (c330.length === hidden.length && c330.length % 4 === 0 && new Set(c330).size >= 3) {
+      const size = (c: Candidate) => (c.unitValues === 256 ? 4 : 8);
+      const own = out
+        .slice(from)
+        .filter((c) => isClean(c.text) && c.bytes.length && c330.length % size(c) === 0)
+        .sort((a, b) => (a.unitValues ?? 0) - (b.unitValues ?? 0))[0];
+      if (own) own.score += EXACT;
+    }
   }
 
   // 2. Unicode tag characters carry ASCII directly (U+E0020..E007E = space..~).
@@ -498,6 +530,10 @@ export function decodeAll(text: string): Candidate[] {
       const from = out.length;
       out.push(makeCandidate(['tags', T('scheme.tags')], T('detail.tags'), fromUnits(ascii)));
       weigh(out, from, tags.length, hidden.length);
+      // A flag emoji (🏴 + tags) is not a hidden message.
+      if (tags.length === hidden.length && !text.includes('\u{1f3f4}')) {
+        out[from]!.score += EXACT;
+      }
     }
   }
 
@@ -519,6 +555,7 @@ export function decodeAll(text: string): Candidate[] {
       ),
     );
     weigh(out, from, vs.length, hidden.length);
+    if (vs.length === hidden.length && isClean(out[from]!.text)) out[from]!.score += EXACT;
   }
 
   // 4. Generic: any 2..5 invisible characters as the digits of a number.
@@ -559,13 +596,22 @@ export function decodeAll(text: string): Candidate[] {
         };
         const chars = used.map((g) => g.reduce((a, b) => a * 2 + b, 0));
         if (chars.every((v) => v > 0 && v < 0x110000)) {
-          out.push(
-            makeCandidate(
-              ['groups', T('scheme.groups')],
-              T('detail.groups', abbrs),
-              fromPoints(chars),
-            ),
+          const found = makeCandidate(
+            ['groups', T('scheme.groups')],
+            T('detail.groups', abbrs),
+            fromPoints(chars),
           );
+          // Separated groups that all have the width of a character are no accident.
+          const width = used[0]!.length;
+          if (
+            (width === 7 || width === 8) &&
+            used.every((g) => g.length === width) &&
+            stream.length === hidden.length &&
+            isClean(found.text)
+          ) {
+            found.score += EXACT;
+          }
+          out.push(found);
         }
         const morse = used.map((g) => g.map((b) => (b ? '-' : '.')).join('')).join(' ');
         out.push(

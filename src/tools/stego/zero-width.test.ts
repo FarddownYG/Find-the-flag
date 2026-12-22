@@ -357,3 +357,30 @@ describe('zero-width tool', () => {
     });
   });
 });
+
+// Payloads built here from the public layouts (330k: four characters as base-4 digits of each
+// UTF-16 unit; tags: U+E0000 + ASCII; binary: ZWSP=0 ZWNJ=1). These ranked below a Morse or
+// 7-bit reading of the same characters.
+describe('an exact layout beats a guessed one', () => {
+  const k330 = (s: string) =>
+    Array.from({ length: s.length }, (_, i) => s.charCodeAt(i))
+      .flatMap((v) => [7, 6, 5, 4, 3, 2, 1, 0].map((d) => (v >> (2 * d)) & 3))
+      .map((d) => '\u200c\u200d\u202c\ufeff'[d])
+      .join('');
+  const binary = (s: string) =>
+    [...new TextEncoder().encode(s)]
+      .flatMap((b) => [...b.toString(2).padStart(8, '0')])
+      .map((bit) => (bit === '1' ? '\u200c' : '\u200b'))
+      .join('');
+  const tags = (s: string) => [...s].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0)));
+
+  it.each([
+    ['330k with accents', k330('Secret: café à 9h'), 'Secret: café à 9h'],
+    ['330k Japanese', k330('日本語のひみつ'), '日本語のひみつ'],
+    ['binary Japanese', binary('日本語のひみつ'), '日本語のひみつ'],
+    ['binary digits', binary('1234'), '1234'],
+    ['tag digits', tags('1234').join(''), '1234'],
+  ])('%s', (_, hidden, secret) => {
+    expect(decodeAll(`An ordinary sentence.${hidden}`)[0]!.text).toBe(secret);
+  });
+});
