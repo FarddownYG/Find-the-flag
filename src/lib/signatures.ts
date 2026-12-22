@@ -1332,7 +1332,41 @@ function zipValid(b: Uint8Array, s: number): boolean {
 const ZIP_LOCAL = 0x04034b50;
 const ZIP_CENTRAL = 0x02014b50;
 const ZIP_EOCD = 0x06054b50;
-const ZIP_KNOWN = [ZIP_LOCAL, ZIP_CENTRAL, ZIP_EOCD, 0x06064b50, 0x07064b50, 0x05054b50];
+const ZIP_DESCRIPTOR = 0x08074b50;
+
+export interface ZipDescriptor {
+  crc: number;
+  csize: number;
+  usize: number;
+  /** Offset just after the record. */
+  end: number;
+}
+
+/** The data descriptor at `p`: CRC and sizes (4 or 8 bytes each), signature optional. */
+export function readZipDescriptor(b: Uint8Array, p: number, csize: number): ZipDescriptor | null {
+  const o = has(b, p, 4) && u32le(b, p) === ZIP_DESCRIPTOR ? p + 4 : p;
+  // The high half of an 8-byte size reads as an uncompressed size of 0: only an empty entry has
+  // that, and the next record ("PK") or the end of the data then follows at once.
+  const short = o + 12 >= b.length || u32le(b, o + 8) !== 0 || u16le(b, o + 12) === 0x4b50;
+  if (has(b, o, 12) && u32le(b, o + 4) === csize && short) {
+    return { crc: u32le(b, o), csize, usize: u32le(b, o + 8), end: o + 12 };
+  }
+  if (has(b, o, 20) && u64le(b, o + 4) === csize) {
+    return { crc: u32le(b, o), csize, usize: u64le(b, o + 12), end: o + 20 };
+  }
+  return null;
+}
+
+/** The first signed data descriptor after `from` whose size field equals the distance to it. */
+export function findZipDescriptor(b: Uint8Array, from: number): ZipDescriptor | null {
+  for (let p = b.indexOf(0x50, from); p >= 0; p = b.indexOf(0x50, p + 1)) {
+    if (!has(b, p, 16)) return null;
+    if (u32le(b, p) !== ZIP_DESCRIPTOR) continue;
+    const d = readZipDescriptor(b, p, p - from);
+    if (d) return d;
+  }
+  return null;
+}
 
 /**
  * End of the ZIP whose first local header is at `s`: walk local headers by their sizes, then
@@ -1363,28 +1397,28 @@ function zipEnd(b: Uint8Array, s: number): number | null {
         }
       }
       if (flags & 8 && csize === 0) {
-        // Sizes live in a data descriptor after the data: look for the next record.
-        let q = dataStart;
-        let found = -1;
-        for (; q + 4 <= b.length; q++) {
-          if (b[q] !== 0x50 || b[q + 1] !== 0x4b) continue;
-          const t = u16le(b, q + 2);
-          if (t === 0x0403 || t === 0x0201 || t === 0x0807) {
-            found = q;
-            break;
+        // Sizes live in a data descriptor after the data. A deflate stream tells where it ends;
+        // for other data the descriptor is known by its own size field. Looking for the next
+        // "PK" alone would stop inside an archive stored in this one.
+        const scan = u16le(b, p + 8) === 8 && !(flags & 1) ? deflateScan(b, dataStart) : null;
+        const d = scan
+          ? readZipDescriptor(b, scan.end, scan.end - dataStart)
+          : findZipDescriptor(b, dataStart);
+        if (d) p = d.end;
+        else if (scan) p = scan.end;
+        else {
+          // A descriptor without a signature: the next record is all there is to go by.
+          let q = b.indexOf(0x50, dataStart);
+          while (q >= 0 && u32le(b, q) !== ZIP_LOCAL && u32le(b, q) !== ZIP_CENTRAL) {
+            q = b.indexOf(0x50, q + 1);
           }
+          if (q < 0) return null;
+          p = q;
         }
-        if (found < 0) return null;
-        p = u32le(b, found) === 0x08074b50 ? found + 16 : found;
       } else {
         p = dataStart + csize;
-        if (flags & 8) {
-          // Data descriptor (with or without its signature, 32 or 64-bit sizes).
-          const candidates = u32le(b, p) === 0x08074b50 ? [p + 16, p + 24] : [p + 12, p + 20, p];
-          p =
-            candidates.find((c) => has(b, c, 4) && ZIP_KNOWN.includes(u32le(b, c))) ??
-            candidates[0]!;
-        }
+        // Data descriptor (with or without its signature, 32 or 64-bit sizes).
+        if (flags & 8) p = readZipDescriptor(b, p, csize)?.end ?? p;
       }
     } else if (sig === ZIP_CENTRAL) {
       if (!has(b, p, 46)) return null;

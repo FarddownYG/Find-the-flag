@@ -26,8 +26,10 @@ import {
   PAX_TAR_GZ,
   PNG_REAL,
   STREAMED_ZIP,
+  STREAM_WITH_ZIP_INSIDE,
   WEBP_LOSSLESS,
   XZ,
+  ZIP64_STREAM,
 } from './_realfiles';
 import {
   build7z,
@@ -194,6 +196,8 @@ describe('carve: files from real encoders', () => {
     ['xz', XZ, 'xz'],
     ['ZIP with an archive comment (Info-ZIP)', COMMENTED_ZIP, 'zip'],
     ['streamed ZIP with data descriptors (Python)', STREAMED_ZIP, 'zip'],
+    ['streamed ZIP with a ZIP stored inside (Python)', STREAM_WITH_ZIP_INSIDE, 'zip'],
+    ['streamed zip64 (Python)', ZIP64_STREAM, 'zip'],
     ['encrypted ZIP with a data descriptor (Info-ZIP)', ENCRYPTED_ZIP, 'zip'],
     ['tar.gz from GNU tar', GNU_TAR_GZ, 'gzip'],
     ['pax tar.gz from GNU tar', PAX_TAR_GZ, 'gzip'],

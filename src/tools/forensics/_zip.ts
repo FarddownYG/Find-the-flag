@@ -6,7 +6,7 @@
 import { inflateSync } from 'fflate';
 import { toolT } from '../../i18n/tool-text';
 import { isValidUtf8, u16le, u32le, utf8Decode } from '../../lib/bytes';
-import { crc32, deflateScan } from '../../lib/signatures';
+import { crc32, deflateScan, findZipDescriptor, readZipDescriptor } from '../../lib/signatures';
 import { inflateCut } from './_pdf-filters';
 import { checkByteMatches, zipCryptoDecrypt, ZIPCRYPTO_HEADER } from './_zipcrypto';
 
@@ -17,7 +17,6 @@ const CENTRAL = 0x02014b50;
 const EOCD = 0x06054b50;
 const EOCD64 = 0x06064b50;
 const LOCATOR64 = 0x07064b50;
-const DESCRIPTOR = 0x08074b50;
 
 /** The most one entry (or all entries together) may expand to. */
 export const MAX_OUTPUT = 256 * 1024 * 1024;
@@ -411,40 +410,6 @@ function readCentral(b: Uint8Array, e: Eocd, base: number): ZipEntry[] {
   return out;
 }
 
-interface Descriptor {
-  crc: number;
-  csize: number;
-  usize: number;
-  /** Offset just after the record. */
-  end: number;
-}
-
-/** The data descriptor at `p`: CRC and sizes (4 or 8 bytes each), signature optional. */
-function readDescriptor(b: Uint8Array, p: number, csize: number): Descriptor | null {
-  const o = has(b, p, 4) && u32le(b, p) === DESCRIPTOR ? p + 4 : p;
-  // The high half of an 8-byte size reads as an uncompressed size of 0: only an empty entry has
-  // that, and the next record ("PK") or the end of the data then follows at once.
-  const short = o + 12 >= b.length || u32le(b, o + 8) !== 0 || u16le(b, o + 12) === 0x4b50;
-  if (has(b, o, 12) && u32le(b, o + 4) === csize && short) {
-    return { crc: u32le(b, o), csize, usize: u32le(b, o + 8), end: o + 12 };
-  }
-  if (has(b, o, 20) && u64le(b, o + 4) === csize) {
-    return { crc: u32le(b, o), csize, usize: u64le(b, o + 12), end: o + 20 };
-  }
-  return null;
-}
-
-/** The first signed data descriptor after `from` whose size field equals the distance to it. */
-function findDescriptor(b: Uint8Array, from: number): Descriptor | null {
-  for (let p = b.indexOf(0x50, from); p >= 0; p = b.indexOf(0x50, p + 1)) {
-    if (!has(b, p, 16)) return null;
-    if (u32le(b, p) !== DESCRIPTOR) continue;
-    const d = readDescriptor(b, p, p - from);
-    if (d) return d;
-  }
-  return null;
-}
-
 /** No usable central directory: rebuild the list by walking local headers from `from`. */
 function recoverLocal(b: Uint8Array, from: number): ZipEntry[] {
   const out: ZipEntry[] = [];
@@ -460,8 +425,8 @@ function recoverLocal(b: Uint8Array, from: number): ZipEntry[] {
       // the descriptor is recognised by its own size field.
       const scan = l.method === 8 && !(l.flags & 1) ? deflateScan(b, l.dataStart) : null;
       const d = scan
-        ? readDescriptor(b, scan.end, scan.end - l.dataStart)
-        : findDescriptor(b, l.dataStart);
+        ? readZipDescriptor(b, scan.end, scan.end - l.dataStart)
+        : findZipDescriptor(b, l.dataStart);
       if (d) {
         l.crc = d.crc;
         v.usize = d.usize;
@@ -477,7 +442,7 @@ function recoverLocal(b: Uint8Array, from: number): ZipEntry[] {
       next = d ? d.end : l.dataStart + v.csize;
     } else {
       next = l.dataStart + v.csize;
-      if (l.flags & 8) next = readDescriptor(b, next, v.csize)?.end ?? next;
+      if (l.flags & 8) next = readZipDescriptor(b, next, v.csize)?.end ?? next;
     }
     out.push(build(localToRaw(l, p, v), [T('zip.recovered')]));
     p = next;
