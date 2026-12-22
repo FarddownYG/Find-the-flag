@@ -113,12 +113,15 @@ function analyse(cert: X509Cert, crackSeconds: number): Weakness {
   } else if (rsa.bits >= 2048) note('info', T('weak.ok', { bits: rsa.bits }));
   if (rsa.e === 3n) note('warn', T('weak.e3'));
   let factored: Weakness['factored'] = null;
-  if (rsa.bits <= 512 && crackSeconds > 0) {
-    const f = fermat(rsa.n, 1_000_000_000, Date.now() + crackSeconds * 1000);
+  if (crackSeconds > 0) {
+    // Close primes fall in the first few iterations whatever the size: a big key gets a short try.
+    const rounds = rsa.bits <= 512 ? 1_000_000_000 : 1 << 16;
+    const f = fermat(rsa.n, rounds, Date.now() + crackSeconds * 1000);
     if (f !== null) {
       const p = f;
       const q = rsa.n / f;
       factored = { p, q };
+      weak = true;
       const d = modInv(rsa.e, (p - 1n) * (q - 1n));
       note(
         'error',

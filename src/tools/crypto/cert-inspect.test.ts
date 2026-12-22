@@ -68,3 +68,33 @@ describe('cert-inspect', () => {
     await expect(run('hello world')).rejects.toBeInstanceOf(ToolError);
   });
 });
+
+describe('a full-size key with close primes', () => {
+  // 2048-bit certificate made with Python (cryptography): q is the next prime after p + 480 random bits.
+  const CLOSE = `-----BEGIN CERTIFICATE-----
+MIICqzCCAZOgAwIBAgIBBzANBgkqhkiG9w0BAQsFADAYMRYwFAYDVQQDDA1jbG9z
+ZS5leGFtcGxlMCAXDTIwMDEwMTAwMDAwMFoYDzIwNTAwMTAxMDAwMDAwWjAYMRYw
+FAYDVQQDDA1jbG9zZS5leGFtcGxlMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIB
+CgKCAQEA/6hONwPyuk940CRLX7f2dCGQ4jUFDYYrU10fnsr3yQa97gyabZAK3pns
+hKWUXwjskjzopLrLf1cr3XMK8jHmOqT+niBE7G4p6n7/51H965M/Am/1qWkvc8i9
+dfeML5tzWHqw1kxFsv9u9DpTkLQuRGYVy3RK4dO8YIDyJQbk0QUUMLgP07CJeglD
+7M8loRH3uYpfCruxDV9YGASjiWKIODAHlpI/IebRayJwdWxoDIrh55+vuNI0L70l
+ms7iMrzOL+O1V7tHvzVyLSy/C4Mw+KQFFTHBlePgo2Dh9Yp1NGuxM6Or1fDZouxa
+fqFGAMoeUOPn9n4FpsT1JuSefMIloQIDAQABMA0GCSqGSIb3DQEBCwUAA4IBAQAd
+UrojQRXaaq4SbTeNgQv9sg62QgdGRu97PcHbsk8p6UopPeBFcJSG3TrYqKjC0Gp0
+nmmOXIoHFNy1F3j8RJ+wt1tga/9mWzqghelXhON/aqbHUI8wqLUcEnwaqM9kvR1Z
+gqlw2i+AWmqmV9SIAZm5uDWg/cr0rt62Gjdewzt/hzjHl4y4tsFDH/rhVVHn7EJU
+1WQaywn1cvkfAFSeTiSHqe8hFW/wLrEER7RR93MnKbUl8oXLtk/8GTEKAby5l0Ow
+X8HTLljBptXWW8R+JVIjg2yfL0dQpGenM9+WqSiUPIIik8eIztRjb0UZ+Jex5IdP
+O2GGXSlEH+iYU4HTX1pL
+-----END CERTIFICATE-----
+`;
+
+  it('is factored, not reported as adequate and "not factored"', async () => {
+    const out = await run(CLOSE);
+    expect(resultToText(out)).toContain(
+      'p=179648997533920057383578648064273239350263905990499765159782570971895668918647244834107757570716857352351901133462105209919441811655497297174678594585782290969943318735032395520298342844256479737090427738156800745648836186537809175069751610567099870252051036930005969269874471792287030672428520397858776972687',
+    );
+    expect(out[0]).toMatchObject({ type: 'note', level: 'error' });
+  });
+});
