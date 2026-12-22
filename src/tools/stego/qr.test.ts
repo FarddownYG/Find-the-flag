@@ -251,3 +251,10 @@ describe('qr: codes hidden in a bit plane', () => {
 function scanQrPlanesCount(img: RgbaImage): number {
   return scanQrPlanes(img).length;
 }
+
+describe('QR reader: ISO-8859-1 byte mode', () => {
+  it('shows "café crème" stored one byte per character', () => {
+    const latin1 = Uint8Array.from('café crème', (c) => c.charCodeAt(0));
+    expect(text(run(renderQr(qrEncode(latin1), 4, 4)))).toBe('café crème');
+  });
+});

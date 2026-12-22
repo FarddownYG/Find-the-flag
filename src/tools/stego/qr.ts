@@ -2,7 +2,7 @@ import { bool, defineTool } from '../../core/define';
 import { ToolError } from '../../core/errors';
 import type { Output } from '../../core/types';
 import { toolT } from '../../i18n/tool-text';
-import { isValidUtf8, printableRatio, toHex, utf8Decode } from '../../lib/bytes';
+import { isValidUtf8, latin1Decode, printableRatio, toHex, utf8Decode } from '../../lib/bytes';
 import { CHANNEL_LETTERS, scanQrPlanes } from './_qr-planes';
 import { type QrHit, scanQr } from './_qr-scan';
 
@@ -141,6 +141,11 @@ export default defineTool({
       if (isText) {
         out.push({ type: 'text', label: T('label.decoded', { tag }), value: utf8Decode(bytes) });
       } else {
+        // Byte mode is ISO-8859-1 by default: many writers store "é" as one byte.
+        const latin1 = latin1Decode(bytes);
+        if (!/[^\t\n\r\x20-\x7e\xa0-\xff]/.test(latin1)) {
+          out.push({ type: 'text', label: T('label.decoded', { tag }), value: latin1 });
+        }
         out.push({
           type: 'note',
           level: 'info',
