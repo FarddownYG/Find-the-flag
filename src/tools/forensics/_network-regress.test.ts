@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { resultToText } from '../../core/result-text';
 import { asRep, asReq, buildKerberosPcap, tgsRep } from './_krb5-fixtures';
 import { extractKerberos } from './_krb5';
+import { extractNtlm } from './_ntlm';
 import { analyze } from './_pcap-analyze';
 import kerberosTool from './kerberos-extract';
 
@@ -11,6 +12,7 @@ import kerberosTool from './kerberos-extract';
 
 const hex = (s: string): Uint8Array =>
   Uint8Array.from(s.match(/../g) ?? [], (x) => parseInt(x, 16));
+const ascii = (s: string): Uint8Array => Uint8Array.from(s, (c) => c.charCodeAt(0));
 const cat = (...parts: ArrayLike<number>[]): Uint8Array =>
   Uint8Array.from(parts.flatMap((p) => Array.from(p)));
 const be16 = (n: number) => [(n >> 8) & 255, n & 255];
@@ -115,5 +117,62 @@ describe('Kerberos hashes', () => {
       { der: asReq({ user: 'rené', realm: 'EXAMPLE.COM', etype: 18, cipher }), toServer: true },
     ]);
     expect(extractKerberos(analyze(cap).pkts)[0]!.user).toBe('rené');
+  });
+});
+
+describe('NTLM hashes', () => {
+  // MS-NLMP 4.2.4 (NTLMv2 test vectors): User / Domain / Password, challenge 0123456789abcdef.
+  const PROOF = '68cd0ab851e51c96aabc927bebef6a1c';
+  const BLOB =
+    '01010000000000000000000000000000aaaaaaaaaaaaaaaa0000000002000c0044006f006d00610069006e00' +
+    '01000c005300650072007600650072000000000000000000';
+  const utf16 = (s: string) => new Uint8Array(Buffer.from(s, 'utf16le'));
+  const SIG = [...ascii('NTLMSSP'), 0];
+  const le16 = (n: number) => [n & 255, n >> 8];
+
+  const challenge = cat(
+    SIG,
+    le32(2),
+    [0, 0, 0, 0],
+    le32(56),
+    le32(0xe2028233),
+    hex('0123456789abcdef'),
+    new Uint8Array(24),
+  );
+  /** AUTHENTICATE_MESSAGE with the Unicode flag set. */
+  const authenticate = (user: string): Uint8Array => {
+    const parts = [
+      new Uint8Array(24),
+      hex(PROOF + BLOB),
+      utf16('Domain'),
+      utf16(user),
+      utf16('PC'),
+    ];
+    let at = 72;
+    const fields = parts.map((p) => {
+      const f = [...le16(p.length), ...le16(p.length), ...le32(at)];
+      at += p.length;
+      return f;
+    });
+    const session = [0, 0, 0, 0, ...le32(at)];
+    return cat(SIG, le32(3), ...fields, session, le32(0xe2028233), new Uint8Array(8), ...parts);
+  };
+  const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64');
+  const lines = (cap: Uint8Array) => extractNtlm(cap).lines.map((l) => l.line);
+
+  it('reads the Base64 messages of an HTTP / WinRM login', () => {
+    const cap = conversation(80, [
+      [1, ascii(`HTTP/1.1 401 U\r\nWWW-Authenticate: NTLM ${b64(challenge)}\r\n\r\n`)],
+      [0, ascii(`GET / HTTP/1.1\r\nAuthorization: Negotiate ${b64(authenticate('User'))}\r\n\r\n`)],
+    ]);
+    expect(lines(cap)).toEqual([`User::Domain:0123456789abcdef:${PROOF}:${BLOB}`]);
+  });
+
+  it('reads a user name outside Latin-1', () => {
+    const cap = conversation(445, [
+      [1, challenge],
+      [0, authenticate('Админ')],
+    ]);
+    expect(lines(cap)).toEqual([`Админ::Domain:0123456789abcdef:${PROOF}:${BLOB}`]);
   });
 });

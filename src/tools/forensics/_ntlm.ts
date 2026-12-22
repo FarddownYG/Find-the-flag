@@ -4,7 +4,7 @@
  * the password can be recovered with a wordlist — NetNTLMv2 (mode 5600) or NetNTLMv1 (mode 5500).
  * Pure: no DOM, no I/O. This reformats what is already in the capture; it cracks nothing.
  */
-import { toHex, u16le, u32le } from '../../lib/bytes';
+import { fromBase64, indexOfBytes, latin1Encode, toHex, u16le, u32le } from '../../lib/bytes';
 import { analyze } from './_pcap-analyze';
 
 const SIG = [0x4e, 0x54, 0x4c, 0x4d, 0x53, 0x53, 0x50, 0x00]; // "NTLMSSP\0"
@@ -22,8 +22,13 @@ const slice = (b: Uint8Array, msg: number, f: Buf): Uint8Array =>
     ? b.slice(msg + f.off, msg + f.off + f.len)
     : new Uint8Array(0);
 
-/** UTF-16LE when every other byte is zero, else Latin-1. */
-function name(b: Uint8Array): string {
+/**
+ * A user or domain name: UTF-16LE when the message says so (NTLMSSP_NEGOTIATE_UNICODE). An old
+ * client leaves the flags out (`unicode` undefined): then UTF-16LE when every other byte is zero,
+ * else Latin-1.
+ */
+function name(b: Uint8Array, unicode: boolean | undefined): string {
+  if (unicode && b.length % 2 === 0) return new TextDecoder('utf-16le').decode(b);
   if (b.length >= 2 && b.length % 2 === 0) {
     let utf16 = true;
     for (let i = 1; i < b.length; i += 2) if (b[i] !== 0) utf16 = false;
@@ -49,6 +54,30 @@ function signatures(b: Uint8Array): number[] {
     if (ok) out.push(i);
   }
   return out;
+}
+
+/** "NTLMSSP\0" in Base64, as HTTP, WinRM, SMTP and IMAP carry it. */
+const B64_SIG = latin1Encode('TlRMTVNTUA');
+const isB64 = (c: number | undefined): boolean =>
+  c !== undefined &&
+  ((c >= 0x41 && c <= 0x5a) ||
+    (c >= 0x61 && c <= 0x7a) ||
+    (c >= 0x30 && c <= 0x39) ||
+    c === 0x2b ||
+    c === 0x2f);
+
+/** Every NTLMSSP message of a buffer, raw or in Base64: where it is, and the bytes to read. */
+function tokens(b: Uint8Array): { at: number; buf: Uint8Array; off: number }[] {
+  const out = signatures(b).map((off) => ({ at: off, buf: b, off }));
+  for (let i = indexOfBytes(b, B64_SIG, 0); i >= 0;) {
+    let end = i;
+    while (isB64(b[end])) end++;
+    const run = b.subarray(i, end - ((end - i) % 4 === 1 ? 1 : 0));
+    const text = Array.from(run, (c) => String.fromCharCode(c)).join('');
+    out.push({ at: i, buf: fromBase64(text), off: 0 });
+    i = indexOfBytes(b, B64_SIG, end);
+  }
+  return out.sort((x, y) => x.at - y.at);
 }
 
 export interface NtlmLine {
@@ -94,10 +123,15 @@ function parse(b: Uint8Array, off: number, from: 'client' | 'server'): Msg | nul
     return { type, challenge: b.slice(off + 24, off + 32), from };
   }
   if (type === 3) {
+    if (off + 44 > b.length) return null;
     const lm = slice(b, off, buf(b, off, 12));
     const nt = slice(b, off, buf(b, off, 20));
-    const domain = name(slice(b, off, buf(b, off, 28)));
-    const user = name(slice(b, off, buf(b, off, 36)));
+    // The flags sit at 60; a message whose data starts before 64 predates them.
+    const dataAt = Math.min(...[12, 20, 28, 36].map((f) => buf(b, off, f).off || Infinity));
+    const unicode =
+      dataAt >= 64 && off + 64 <= b.length ? (u32le(b, off + 60) & 1) === 1 : undefined;
+    const domain = name(slice(b, off, buf(b, off, 28)), unicode);
+    const user = name(slice(b, off, buf(b, off, 36)), unicode);
     if (!nt.length) return null;
     return { type, user, domain, lm, nt, from };
   }
@@ -115,8 +149,8 @@ export function extractNtlm(bytes: Uint8Array): NtlmResult {
     const msgs: Msg[] = [];
     for (const blk of s.blocks) {
       const from = blk.dir === 0 ? 'client' : 'server';
-      for (const off of signatures(blk.data)) {
-        const m = parse(blk.data, off, from);
+      for (const t of tokens(blk.data)) {
+        const m = parse(t.buf, t.off, from);
         if (m) msgs.push(m);
       }
     }
