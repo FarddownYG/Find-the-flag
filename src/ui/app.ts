@@ -20,7 +20,7 @@ import {
   SECTIONS,
   type TaxSection,
 } from './taxonomy';
-import { flagSettings } from './settings';
+import { flagPatternError, flagSettings } from './settings';
 import { renderTool, setPending } from './tool-view';
 import { holdFile } from './unload-guard';
 
@@ -98,7 +98,14 @@ export function mountApp(root: HTMLElement): void {
       );
     const sidebar = h(
       'aside',
-      { class: 'sidebar', id: 'sidebar' },
+      {
+        class: 'sidebar',
+        id: 'sidebar',
+        // A link to the page already on screen changes no hash: the open menu must close anyway.
+        onclick: (ev: MouseEvent) => {
+          if ((ev.target as Element).closest('a')) setMenu(false);
+        },
+      },
       h('div', { class: 'sidebar-head' }, brand(), languagePicker('lang-side')),
       h(
         'div',
@@ -121,10 +128,7 @@ export function mountApp(root: HTMLElement): void {
         'aria-label': t('ui.nav.menu'),
         'aria-controls': 'sidebar',
         'aria-expanded': 'false',
-        onclick: () => {
-          const open = root.classList.toggle('nav-open');
-          menuBtn.setAttribute('aria-expanded', String(open));
-        },
+        onclick: () => setMenu(!root.classList.contains('nav-open')),
       },
       h('span', { class: 'menu-icon', 'aria-hidden': 'true' }, '☰'),
       h('span', { class: 'menu-label', 'aria-hidden': 'true' }, t('ui.nav.menu')),
@@ -135,7 +139,26 @@ export function mountApp(root: HTMLElement): void {
       brand(),
       h('div', { class: 'topbar-actions' }, languagePicker('lang-top'), menuBtn),
     );
-    return [h('a', { class: 'skip', href: '#main' }, t('ui.skip')), topbar, sidebar];
+    const skip = h(
+      'a',
+      {
+        class: 'skip',
+        href: '#main',
+        // The hash is the route: following the link would leave the page for the home page.
+        onclick: (ev: MouseEvent) => {
+          ev.preventDefault();
+          main.focus();
+        },
+      },
+      t('ui.skip'),
+    );
+    return [skip, topbar, sidebar];
+  }
+
+  /** Open or close the full-screen tool list of small screens. */
+  function setMenu(open: boolean) {
+    root.classList.toggle('nav-open', open);
+    menuBtn.setAttribute('aria-expanded', String(open));
   }
 
   /** One tool row: the name is the link, the one-line description sits under it. */
@@ -275,10 +298,9 @@ export function mountApp(root: HTMLElement): void {
     teardown?.();
     teardown = null;
     clear(main);
-    root.classList.remove('nav-open');
-    menuBtn.setAttribute('aria-expanded', 'false');
-    const m = location.hash.match(/^#\/tool\/([a-z0-9-]+)/);
-    const tool = m ? getTool(m[1]!) : undefined;
+    setMenu(false);
+    const m = location.hash.match(/^#\/tool\/([a-z0-9-]+)/i);
+    const tool = m ? getTool(m[1]!.toLowerCase()) : undefined;
     const onResources = /^#\/resources\b/.test(location.hash);
     const onCracking = /^#\/cracking\b/.test(location.hash);
     const recipe = location.hash.match(/^#\/recipe(?:\/([A-Za-z0-9_-]*))?$/);
@@ -311,15 +333,41 @@ export function mountApp(root: HTMLElement): void {
       });
     } else {
       document.title = t('ui.title');
+      if (!/^(#\/?)?$/.test(location.hash)) {
+        const path = location.hash.slice(0, 80);
+        main.append(
+          h('p', { class: 'note note-warn', role: 'status' }, t('ui.unknownPage', { path })),
+        );
+      }
       teardown = renderHome(main);
     }
+    // Drawing the list again empties it for a moment, which would send it back to the top.
+    const sidebar = nav.closest('.sidebar');
+    const scrolled = sidebar?.scrollTop ?? 0;
     renderNav();
-    main.scrollTo?.(0, 0);
+    if (sidebar) sidebar.scrollTop = scrolled;
+  }
+
+  /** The hash changed: another page, read from its top. */
+  function navigate() {
+    route();
+    window.scrollTo(0, 0);
+    // The link that was followed is gone with the old page or list: a keyboard or screen reader
+    // user goes on from the new page, not from the start of the document.
+    if (!document.activeElement || document.activeElement === document.body) {
+      main.focus({ preventScroll: true });
+    }
   }
 
   function render() {
+    const query = searchBox.value;
+    const focused = document.activeElement?.id;
     root.replaceChildren(...buildChrome(), main);
+    searchBox.value = query;
     route();
+    if (focused === 'lang-side' || focused === 'lang-top') {
+      document.getElementById(focused)?.focus({ preventScroll: true });
+    }
   }
 
   document.addEventListener('keydown', (ev) => {
@@ -329,9 +377,12 @@ export function mountApp(root: HTMLElement): void {
       ev.preventDefault();
       searchBox.focus();
       searchBox.select();
+    } else if (ev.key === 'Escape' && root.classList.contains('nav-open')) {
+      setMenu(false);
+      menuBtn.focus();
     }
   });
-  window.addEventListener('hashchange', route);
+  window.addEventListener('hashchange', navigate);
   onLocaleChange(render);
   render();
 }
@@ -360,6 +411,14 @@ function languagePicker(id: string): HTMLElement {
 }
 
 function settingsPanel(): HTMLElement {
+  const error = h('p', { class: 'flag-pattern-error', role: 'alert' });
+  /** A pattern that does not compile is not used: say so instead of scanning without it. */
+  const check = () => {
+    const message = flagPatternError(input.value);
+    error.textContent = message ?? '';
+    error.hidden = message === null;
+    input.setAttribute('aria-invalid', String(message !== null));
+  };
   const input = h('input', {
     type: 'text',
     class: 'flag-pattern',
@@ -367,14 +426,19 @@ function settingsPanel(): HTMLElement {
     placeholder: t('ui.flagFormat.placeholder', { example: String.raw`RM\{[^}]+\}` }),
     spellcheck: false,
     'aria-label': t('ui.flagFormat.inputLabel'),
-    onchange: () => flagSettings.set(input.value),
+    onchange: () => {
+      check();
+      flagSettings.set(input.value);
+    },
   });
+  check();
   return h(
     'details',
     { class: 'settings' },
     h('summary', null, t('ui.flagFormat.title')),
     h('p', null, t('ui.flagFormat.help')),
     input,
+    error,
     h('p', { class: 'fine' }, t('ui.flagFormat.privacy')),
   );
 }
@@ -412,9 +476,20 @@ function rank(sample: Sample) {
   return out.sort((a, b) => b.score - a.score).slice(0, 8);
 }
 
+/**
+ * What was pasted or dropped on the home page, kept while the visitor tries the suggested tools:
+ * Back (or a change of language) shows the same input and suggestions again.
+ */
+const homeInput: {
+  text: string;
+  file: { bytes: Uint8Array; name: string; handle: File } | null;
+} = { text: '', file: null };
+
 function renderHome(main: HTMLElement): () => void {
   const guard = Symbol('home-file');
-  let file: { bytes: Uint8Array; name: string; handle: File } | null = null;
+  let { file } = homeInput;
+  /** The page was left: a delayed update must not start an analysis for it. */
+  let gone = false;
   const results = h('div', { class: 'triage-results', 'aria-live': 'polite' });
   const fileInput = h('input', {
     type: 'file',
@@ -431,12 +506,30 @@ function renderHome(main: HTMLElement): () => void {
     autocomplete: 'off',
     placeholder: t('ui.home.placeholder'),
     'aria-label': t('ui.home.inputLabel'),
-    oninput: debounce(() => {
-      file = null;
+    value: homeInput.text,
+    oninput: () => {
+      homeInput.text = ta.value;
+      homeInput.file = file = null;
       holdFile(guard, false);
-      update();
-    }, 120),
+      queueUpdate();
+    },
   });
+  const queueUpdate = debounce(() => update(), 120);
+  const clearBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn btn-ghost',
+      onclick: () => {
+        homeInput.text = ta.value = '';
+        homeInput.file = file = null;
+        holdFile(guard, false);
+        update();
+        ta.focus();
+      },
+    },
+    t('ui.input.clear'),
+  );
 
   // The automatic analysis: the `analyze` tool in a worker of its own, stoppable, shown above the guesses.
   const analysis = h('div', { class: 'analysis-slot', 'aria-live': 'polite' });
@@ -493,7 +586,7 @@ function renderHome(main: HTMLElement): () => void {
   const queueAnalysis = debounce(() => void runAnalysis(), 250);
 
   async function runAnalysis() {
-    const job = currentJob();
+    const job = gone ? null : currentJob();
     if (!job) return;
     const token = ++runToken;
     clear(analysis);
@@ -577,15 +670,19 @@ function renderHome(main: HTMLElement): () => void {
   async function takeFile(f: File) {
     // Detectors only need the start of a big file; the full handle goes to the chosen tool.
     const head = f.size > TRIAGE_READ_LIMIT ? f.slice(0, TRIAGE_READ_LIMIT) : f;
-    file = { bytes: new Uint8Array(await head.arrayBuffer()), name: f.name, handle: f };
+    const bytes = new Uint8Array(await head.arrayBuffer());
+    if (gone) return;
+    homeInput.file = file = { bytes, name: f.name, handle: f };
     holdFile(guard, true);
-    ta.value = '';
+    homeInput.text = ta.value = '';
     update();
   }
 
   function update() {
+    if (gone) return;
     clear(results);
     stopAnalysis();
+    clearBtn.hidden = !file && !ta.value;
     let sample: Sample;
     if (file) {
       const textual = isValidUtf8(file.bytes) && printableRatio(file.bytes) > 0.9;
@@ -697,6 +794,7 @@ function renderHome(main: HTMLElement): () => void {
         { type: 'button', class: 'btn btn-ghost', onclick: () => fileInput.click() },
         t('ui.input.openFile'),
       ),
+      clearBtn,
       h('span', { class: 'fine' }, t('ui.home.local')),
     ),
     fileInput,
@@ -766,7 +864,10 @@ function renderHome(main: HTMLElement): () => void {
       ),
     ),
   );
+  holdFile(guard, file !== null);
+  update();
   return () => {
+    gone = true;
     runToken++;
     runner.cancel();
     holdFile(guard, false);

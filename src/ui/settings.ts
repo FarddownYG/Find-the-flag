@@ -13,6 +13,16 @@ function read(): string {
 
 let custom = read();
 let regex = buildFlagRegex(custom);
+/** Why the browser refuses a custom flag format (its own message), or null when it is usable. */
+export function flagPatternError(pattern: string): string | null {
+  try {
+    new RegExp(pattern.trim());
+    return null;
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
 const listeners = new Set<() => void>();
 
 export const flagSettings = {
