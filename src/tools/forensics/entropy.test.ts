@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { encode as encodePng } from 'fast-png';
 import { describe, expect, it } from 'vitest';
 import { ToolError } from '../../core/errors';
+import { resultToText } from '../../core/result-text';
 import { concatBytes, utf8Encode } from '../../lib/bytes';
 import { FONT } from './_chart';
 import entropy, {
@@ -10,6 +12,7 @@ import entropy, {
   entropyChart,
   highRegions,
   histogramChart,
+  randomEntropy,
   shannon,
 } from './entropy';
 import { noise } from './_fixtures';
@@ -178,5 +181,24 @@ describe('entropy: tool', () => {
     await expect(
       Promise.resolve().then(() => run(new Uint8Array(1_000_000), { block: 4 })),
     ).rejects.toThrow(/blocks/);
+  });
+});
+
+describe('entropy: short random data', () => {
+  it('knows how little entropy a few random bytes can show', () => {
+    // Mean over 2000 draws of os.urandom(n) in Python: 5.769, 7.176, 7.591 (n = 64, 256, 512).
+    expect(randomEntropy(64)).toBeCloseTo(5.77, 1);
+    expect(randomEntropy(256)).toBeCloseTo(7.18, 1);
+    expect(randomEntropy(512)).toBeCloseTo(7.59, 1);
+  });
+
+  it('does not say "nothing looks encrypted" about a short ciphertext', async () => {
+    // Eight SHA-256 digests: 256 bytes no test can tell from an AES ciphertext.
+    const digest = (i: number) => createHash('sha256').update(`block ${i}`).digest();
+    const cipher = concatBytes(...Array.from({ length: 8 }, (_, i) => digest(i)));
+    const text = resultToText(await run(cipher));
+    expect(text).toContain('encrypted data');
+    expect(text).not.toContain('nothing looks encrypted');
+    expect(resultToText(await run(prose.subarray(0, 256)))).toContain('nothing looks encrypted');
   });
 });

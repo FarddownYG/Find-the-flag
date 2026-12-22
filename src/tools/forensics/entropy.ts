@@ -2,7 +2,7 @@ import { defineTool, number, toggle } from '../../core/define';
 import { ToolError } from '../../core/errors';
 import type { Output, RgbaImage } from '../../core/types';
 import { signatureName, toolT } from '../../i18n/tool-text';
-import { formatSize } from '../../lib/bytes';
+import { formatSize, printableRatio } from '../../lib/bytes';
 import { identify } from '../../lib/signatures';
 import { Canvas, COLORS, shortSize, type Rgb } from './_chart';
 
@@ -47,6 +47,23 @@ export function autoBlockSize(length: number): number {
   let size = 1024;
   while (size * 256 < length) size *= 2;
   return size;
+}
+
+/** Mean entropy of `n` random bytes: well below 8 when n is small (7.17 for n = 256). */
+export function randomEntropy(n: number): number {
+  let h = 0;
+  let p = (255 / 256) ** n; // chance that a given value shows up k = 0 times
+  for (let k = 0; k <= n; k++) {
+    if (k > 0) h -= 256 * p * (k / n) * Math.log2(k / n);
+    p *= (n - k) / (k + 1) / 255;
+  }
+  return h;
+}
+
+/** Too short for the 7.5 line to mean anything, and as random as so few bytes can be. */
+function shortAndRandom(bytes: Uint8Array, overall: number): boolean {
+  if (bytes.length < 64 || bytes.length >= 1024 || printableRatio(bytes) > 0.9) return false;
+  return overall >= randomEntropy(bytes.length) - 0.15;
 }
 
 /** Block boundaries: whole blocks, and a last short block only if it is at least half a block. */
@@ -282,6 +299,7 @@ function verdict(
   mostCommon: { value: number; share: number },
   typeName: string | null,
   compressedType: boolean,
+  shortRandom: boolean,
 ): Output {
   const value = overall.toFixed(3);
   if (overall >= 7.9) {
@@ -293,7 +311,7 @@ function verdict(
         : T('note.random', { value }),
     };
   }
-  if (overall >= 7) {
+  if (overall >= 7 || shortRandom) {
     return {
       type: 'note',
       level: 'info',
@@ -391,12 +409,14 @@ export default defineTool({
       highest = Math.max(highest, b.entropy);
     }
 
+    const shortRandom = shortAndRandom(bytes, overall);
     const out: Output[] = [
       verdict(
         overall,
         mostCommon,
         type ? signatureName(type) : null,
         type !== null && COMPRESSED_IDS.has(type.id),
+        shortRandom,
       ),
       {
         type: 'kv',
@@ -426,7 +446,7 @@ export default defineTool({
         filename: 'entropy.png',
       },
     ];
-    if (size < 1024 && bytes.length >= 1024) {
+    if ((size < 1024 && bytes.length >= 1024) || shortRandom) {
       out.push({
         type: 'note',
         level: 'info',
@@ -453,7 +473,7 @@ export default defineTool({
           text: T('note.payload'),
         });
       }
-    } else {
+    } else if (!shortRandom) {
       out.push({
         type: 'note',
         level: 'info',
