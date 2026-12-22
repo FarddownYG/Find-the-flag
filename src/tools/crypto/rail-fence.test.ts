@@ -83,3 +83,11 @@ describe('rail fence', () => {
     expect(() => run('abc', {})).toThrow(/at least 4/);
   });
 });
+
+// Wikipedia's 3-rail example, pasted with the line break a terminal or file adds.
+describe('rail fence paste', () => {
+  it('ignores a trailing line break and a BOM', () => {
+    const out = run('\uFEFFWECRLTEERDSOEEFEAOCAIVDEN\r\n', { mode: 'decrypt' });
+    expect(out[0]).toMatchObject({ value: 'WEAREDISCOVEREDFLEEATONCE' });
+  });
+});

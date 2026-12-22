@@ -94,7 +94,9 @@ export default defineTool({
       expect: 'filzg}a{zgga',
     },
   ],
-  run(text, { mode, rails, offset }) {
+  run(input, { mode, rails, offset }) {
+    // The line break a paste ends with (or a BOM) is not on a rail: it would shift every letter.
+    const text = input.replace(/^\uFEFF|[\r\n]+$/g, '');
     if (mode === 'decrypt') return [{ type: 'text', value: railFenceDecrypt(text, rails, offset) }];
     if (mode === 'encrypt') return [{ type: 'text', value: railFenceEncrypt(text, rails, offset) }];
     const len = [...text].length;
