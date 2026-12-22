@@ -646,7 +646,7 @@ export function stringRegions(b: Uint8Array, min: number): [number, number][] {
 export function findStringsFast(b: Uint8Array, min: number): FoundString[] {
   const out: FoundString[] = [];
   for (const [s, e] of stringRegions(b, min)) {
-    for (const f of findStrings(b.subarray(s, e), min))
+    for (const f of findStrings(b.subarray(s, e), min, undefined, s))
       out.push({ ...f, offset: f.offset + s, end: f.end + s });
   }
   return out;
@@ -679,7 +679,8 @@ export async function stringsFile(
       const f = preferLittleEndian(w.bytes, found);
       const offset = w.offset + f.offset;
       const end = w.offset + f.end;
-      if (offset < lastEnd) {
+      // One shared byte is not a continuation: ASCII takes the first letter of wide text behind it.
+      if (offset < lastEnd - 1) {
         lastEnd = Math.max(lastEnd, end);
         continue;
       }

@@ -27,6 +27,28 @@ function table(out: Awaited<ReturnType<typeof run>>) {
 describe('strings: scanning', () => {
   const bin = sample('forensics-strings.bin');
 
+  it('reads wide text glued to ASCII or after an accented letter as UTF-16LE', () => {
+    // GNU strings -el finds "S3cretW!de" at 13 and " accent wide" at 2.
+    const glued = concatBytes(utf8Encode('user=admin;pw'), wide('S3cretW!de'), Uint8Array.of(1));
+    expect(findStrings(glued, 4).map((f) => [f.offset, f.encoding, f.text])).toEqual([
+      [0, 'ascii', 'user=admin;pwS'],
+      [13, 'utf16le', 'S3cretW!de'],
+    ]);
+    const accent = concatBytes(wide('\u00e9 accent wide'), Uint8Array.of(1));
+    expect(findStrings(accent, 4).map((f) => [f.offset, f.encoding, f.text])).toEqual([
+      [2, 'utf16le', ' accent wide'],
+    ]);
+  });
+
+  it('reads the wide strings of an executable, NUL-terminated one after the other, as LE', () => {
+    const data = concatBytes(wide('\0\0first\0'), wide('second\0'), wide('third\0\0'));
+    expect(findStrings(data, 4).map((f) => [f.offset, f.encoding, f.text])).toEqual([
+      [4, 'utf16le', 'first'],
+      [16, 'utf16le', 'second'],
+      [30, 'utf16le', 'third'],
+    ]);
+  });
+
   it('finds ASCII and UTF-16 strings at their exact offsets', () => {
     const found = findStrings(bin, 4);
     expect(found.map((f) => [f.offset, f.encoding, f.text])).toEqual([

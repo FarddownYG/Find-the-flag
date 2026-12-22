@@ -87,19 +87,27 @@ export function findStrings(
   b: Uint8Array,
   min: number,
   encodings: Encoding[] = ['ascii', 'utf16le', 'utf16be'],
+  /** Offset of `b` in the file, when it is a slice: alignment is a property of the file. */
+  base = 0,
 ): FoundString[] {
+  const odd = (offset: number) => (offset + base) % 2 === 1;
   const all: FoundString[] = [];
   if (encodings.includes('ascii')) scanAscii(b, min, all);
   if (encodings.includes('utf16le')) scanUtf16(b, min, true, all);
   if (encodings.includes('utf16be')) scanUtf16(b, min, false, all);
   all.sort((a, c) => a.offset - c.offset || c.end - a.end);
-  // The same bytes can read as UTF-16LE at one alignment and UTF-16BE at the other:
-  // keep whichever reading is longer.
+  // The same bytes can read as UTF-16LE at one alignment and UTF-16BE at the other: keep whichever
+  // reading is longer. Between NULs both fit equally (wide strings in an exe follow each other):
+  // then the one on an even offset, where compilers put 16-bit characters.
+  // Sharing one byte is no conflict: an ASCII string swallows the first letter of wide text
+  // written right behind it.
   const kept: FoundString[] = [];
   for (const f of all) {
     const last = kept[kept.length - 1];
-    if (last && f.offset < last.end) {
-      if (f.text.length > last.text.length) kept[kept.length - 1] = f;
+    if (last && f.offset < last.end - 1) {
+      const better = f.text.length - last.text.length;
+      if (better > 0 || (better === 0 && odd(last.offset) && !odd(f.offset)))
+        kept[kept.length - 1] = f;
       continue;
     }
     kept.push(f);
