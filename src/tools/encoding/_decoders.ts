@@ -164,6 +164,21 @@ export const DECODERS: Step[] = [
         ? inflateCapped(c.bytes, 'raw')
         : null,
   },
+  {
+    // Windows text (powershell -enc is Base64 of it): ASCII with a zero byte beside each letter.
+    name: 'utf-16',
+    run: (c) => {
+      const b = c.bytes;
+      if (c.textLike || b.length < 8 || b.length % 2) return null;
+      const zeros = [0, 0];
+      for (let i = 0; i < b.length; i++) if (b[i] === 0) zeros[i % 2]!++;
+      const half = b.length / 2;
+      const high = zeros[1]! >= half * 0.9 ? 1 : zeros[0]! >= half * 0.9 ? 0 : -1;
+      if (high < 0 || zeros[1 - high]! > 0) return null;
+      const text = new TextDecoder(high ? 'utf-16le' : 'utf-16be').decode(b);
+      return utf8Encode(text);
+    },
+  },
   onText('base64', (t) => {
     const s = stripNl(t).replace(/^data:[^,]*;base64,/i, '');
     if (!RE_B64.test(s)) return null;

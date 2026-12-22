@@ -54,6 +54,7 @@ describe('registry', () => {
         "gzip",
         "zlib",
         "inflate",
+        "utf-16",
         "base64",
         "base32",
         "base45",

@@ -80,6 +80,34 @@ function chainFlag(bytes: Uint8Array): { flag: string; recipe: string } | null {
   return other;
 }
 
+/** Encoded tokens looked at inside a bigger text, and how long one may be. */
+const MAX_TOKENS = 40;
+const MAX_TOKEN = 20_000;
+const MAX_TOKEN_BYTES = 60_000;
+
+/**
+ * A flag encoded in one token of an ordinary text: a Base64 value in JSON, a comment in a page, a
+ * JWT part, a URL parameter. The chain only decodes a text as a whole, so each token goes through
+ * it alone. Only a known flag format counts: short tokens decode to anything.
+ */
+function tokenFinding(text: string): Finding[] {
+  const tokens = new Set(
+    (text.match(/[A-Za-z0-9+/_%-]{12,}={0,2}/g) ?? []).filter(
+      (t) =>
+        t.length <= MAX_TOKEN && t.length < text.length && !/^[A-Za-z]+(?:[_-][A-Za-z]+)*$/.test(t),
+    ),
+  );
+  let budget = MAX_TOKEN_BYTES;
+  for (const token of [...tokens].slice(0, MAX_TOKENS)) {
+    budget -= token.length;
+    if (budget < 0) break;
+    const chain = chainFlag(utf8Encode(token));
+    if (chain && flagConfidence(chain.flag) === 'confirmed')
+      return [decoded(chain.flag, `${token.slice(0, 24)}… → ${chain.recipe}`)];
+  }
+  return [];
+}
+
 interface Reading2 {
   label: string;
   bytes: Uint8Array;
@@ -171,6 +199,10 @@ function hollowayFindings(text: string): Finding[] {
   // is a hidden message worth surfacing — even when it is a token like `ftf_homoglyph_1` rather
   // than prose. Coincidental homoglyphs (a stray Greek letter) give too few carriers to pass.
   const clean = !message.includes('�');
+  // Russian or Greek prose is full of the letters the scheme uses. In a carrier every such letter
+  // is a lookalike; in real prose most are letters with no Latin twin.
+  const foreign = text.match(/[\p{Script=Cyrillic}\p{Script=Greek}]/gu)?.length ?? 0;
+  if (foreign > d.homoglyphs) return [];
   if (hollowayReadable(message) || (clean && message.length >= 3 && d.homoglyphs >= 6))
     return [
       {
@@ -211,11 +243,27 @@ function bidiFindings(text: string): Finding[] {
   ];
 }
 
+/** Families told from the letters alone, which another language or source code also explains. */
+const STATISTICAL_FAMILIES = new Set<Family['id']>(['transposition', 'substitution', 'vigenere']);
+
+/**
+ * Words one could pronounce: Latin, Spanish, SQL or C read as "not English", but their vowels are
+ * where a language puts them. Shuffled or substituted letters give runs of four consonants all the
+ * time (one letter in seven starts one in a transposed text, one in a hundred in real words).
+ */
+function pronounceable(text: string): boolean {
+  const words = text.match(/\p{L}+/gu) ?? [];
+  const letters = words.reduce((n, w) => n + w.length, 0);
+  if (words.length < 5 || letters / words.length > 12) return false;
+  const runs = text.match(/[bcdfghjklmnpqrstvwxz]{4,}/gi)?.length ?? 0;
+  return runs <= letters * 0.02;
+}
+
 function cipherFinding(text: string): Finding[] {
   const family = rankFamilies(cipherStats(text)).find(
     (f) => !IGNORED_FAMILIES.has(f.id) && f.score >= FAMILY_MIN,
   );
-  if (!family) return [];
+  if (!family || (STATISTICAL_FAMILIES.has(family.id) && pronounceable(text))) return [];
   return [
     {
       kind: 'cipher-hint',
@@ -236,6 +284,8 @@ export async function detectText(bytes: Uint8Array, name?: string): Promise<Find
   const chain = chainFlag(bytes);
   if (chain && flagConfidence(chain.flag) === 'confirmed')
     return [decoded(chain.flag, chain.recipe)];
+  const token = tokenFinding(text);
+  if (token.length) return token;
   const weak = chain ? [decoded(chain.flag, chain.recipe)] : [];
 
   const bidi = bidiFindings(text);
@@ -251,6 +301,15 @@ export async function detectText(bytes: Uint8Array, name?: string): Promise<Find
   findings.push(...weak, ...holloway, ...hidden, ...bidi);
   return findings;
 }
+
+/**
+ * Ordinary documents have trailing blanks and double spaces (a hexdump's columns), and some
+ * reading of them is always printable. Without a flag, a whitespace reading must be this long and
+ * be made of letters, digits and spaces. Zero-width characters are deliberate: no such bar.
+ */
+const WHITESPACE_MIN: Record<string, number> = { snow: 4, trailing: 4, lines: 8, gaps: 8 };
+const wordy = (cps: string[], min: number): boolean =>
+  cps.length >= min && cps.filter((ch) => /[\p{L}\p{N} _]/u.test(ch)).length >= cps.length * 0.8;
 
 /**
  * Invisible and whitespace channels: zero-width / Unicode-tag / variation-selector schemes (the
@@ -274,7 +333,9 @@ function hiddenChannelFindings(text: string): Finding[] {
       out.push(decoded(flag, c.scheme));
     } else {
       // Unicode-aware readability: mostly printable code points (accents included), no replacement.
-      const ok = cps.filter((ch) => ch >= ' ' && ch !== '�').length >= cps.length * 0.9;
+      const ok =
+        cps.filter((ch) => ch >= ' ' && ch !== '�').length >= cps.length * 0.9 &&
+        !(c.id in WHITESPACE_MIN && !wordy(cps, WHITESPACE_MIN[c.id]!));
       if (ok)
         out.push({
           kind: 'stego-unicode',

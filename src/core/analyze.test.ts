@@ -53,3 +53,48 @@ describe('analyze: what is announced as a flag', () => {
     });
   });
 });
+
+describe('analyze: encoded tokens and ordinary texts', () => {
+  it('decodes a token inside JSON, a page, a JWT or a command line', async () => {
+    // base64.b64encode(b'flag{json_field}'), and the same of UTF-16LE for powershell -enc.
+    const b64 = 'ZmxhZ3tqc29uX2ZpZWxkfQ==';
+    expect(await flagsOf(`{"user": "bob", "id": 42, "data": "${b64}"}`)).toEqual([
+      'confirmed flag{json_field}',
+    ]);
+    expect(await flagsOf(`<p>Hi</p><!-- TODO: ${b64} -->`)).toEqual(['confirmed flag{json_field}']);
+    // {"alg":"none"}.{"note":"flag{claim_1}"}
+    expect(await flagsOf('eyJhbGciOiJub25lIn0.eyJub3RlIjoiZmxhZ3tjbGFpbV8xfSJ9.')).toEqual([
+      'confirmed flag{claim_1}',
+    ]);
+    expect(
+      await flagsOf(
+        'powershell -nop -enc ZQBjAGgAbwAgACIAZgBsAGEAZwB7AHAAdwBzAGgAXwAxADYAfQAiAA==',
+      ),
+    ).toEqual(['confirmed flag{pwsh_16}']);
+  });
+
+  it('claims nothing about prose, foreign languages, SQL or a hexdump', async () => {
+    for (const text of [
+      'Старый дом стоял на краю деревни, и никто не помнил, кто его построил. Зимой в трубе выл ветер, а весной под крышей селились ласточки.',
+      'Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris.',
+      'SELECT u.id, u.name, COUNT(o.id) AS n FROM users u LEFT JOIN orders o ON o.user_id = u.id WHERE u.active = 1 GROUP BY u.id ORDER BY n DESC LIMIT 10;',
+      '00000000: 7f45 4c46 0201 0100 0000 0000 0000 0000  .ELF............\n00000010: 636f 6e66 6967 3d66 6f6f 5f62 6172 5f62  config=foo_bar_b\n00000020: 617a 0001 02                             az...\n',
+    ]) {
+      const { findings } = await analyze(utf8Encode(text));
+      expect(
+        findings.filter((f) => f.confidence !== 'candidate'),
+        text.slice(0, 20),
+      ).toEqual([]);
+    }
+  });
+
+  it('still names the cipher of a transposed text', async () => {
+    // Four-rail fence of an English sentence, made with a separate Python implementation.
+    const text =
+      'WEUTOOPMEANEESEINWETRVUYIEATPNAEMGLSTRHSATTDENEHHHORHSTUELEEIBHTRLADTATRIBHRADTOYOBLEHOMAOBTRNTTLDNMFHISTECMMIEONTILRFDHOOTEPTWRDHTELEDROEHTEETABLGWNTHDERLETOEOEWOLTTHRTHSTABDUDIVETHDIEEEIHCLTEEOEHTAVREONHRIHVAEONEOPNLMILMNEERODNATOTALNRIETKCDWNREOOEHOLESACVGAHSSHEHTNEGUDEALALFUSNB';
+    const { findings } = await analyze(utf8Encode(text));
+    expect(findings).toContainEqual(
+      expect.objectContaining({ kind: 'cipher-hint', title: 'transposition' }),
+    );
+  });
+});
