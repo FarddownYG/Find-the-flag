@@ -31,13 +31,37 @@ export function hexEncode(
   return parts.join(sep);
 }
 
+/** "00000000: 666c 6167  flag" (xxd): offset, hex groups, then two spaces and the text column. */
+const XXD_LINE = /^[0-9a-f]{4,}:[ \t]+([0-9a-f]{2,4}(?: [0-9a-f]{2,4})*)(?:[ \t]{2}.*)?$/i;
+/** "00000000  66 6c  61 67  |flag|" (hexdump -C), and its closing offset alone. */
+const HEXDUMP_LINE = /^[0-9a-f]{7,8} {2}((?:[0-9a-f]{2} {1,2})+) *\|.*\|$/i;
+const HEXDUMP_END = /^[0-9a-f]{7,8}$/i;
+
+/** The hex digits of a pasted xxd / hexdump -C listing (offsets and text column left out), or null. */
+function dumpBytes(text: string): string | null {
+  const lines = text
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const hex: string[] = [];
+  for (const line of lines) {
+    const m = XXD_LINE.exec(line) ?? HEXDUMP_LINE.exec(line);
+    if (m) hex.push(m[1]!);
+    else if (!hex.length || !HEXDUMP_END.test(line)) return null;
+  }
+  return hex.length ? hex.join(' ') : null;
+}
+
 /**
  * Lenient hex decoder (see fromHex): whitespace, ":" "," ";" "-", 0x and \x prefixes are ignored.
- * Quotes, braces and a Python `b` prefix around the data are tolerated too.
+ * Quotes, braces and a Python `b` prefix around the data are tolerated too, and a whole xxd or
+ * hexdump -C listing is read without its offsets and text column.
  * Throws ToolError on non-hex characters or an odd number of digits.
  */
 export function hexDecode(text: string): Uint8Array {
-  const cleaned = text.replace(/^\s*[bB](?=["'])/, '').replace(/["'{}[\]]/g, '');
+  const cleaned = (dumpBytes(text) ?? text)
+    .replace(/^\s*[bB](?=["'])/, '')
+    .replace(/["'{}[\]]/g, '');
   return fromHex(cleaned);
 }
 

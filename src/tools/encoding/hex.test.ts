@@ -84,3 +84,31 @@ describe('hex tool', () => {
     expect(hex.detect!({ text: null, bytes: new Uint8Array() })).toBeNull();
   });
 });
+
+describe('hex: a pasted dump', () => {
+  const text = (dump: string) => utf8Decode(hexDecode(dump));
+
+  it('reads an xxd listing without its offsets and text column', () => {
+    // xxd layout: offset, groups of two bytes, two spaces, the ASCII column.
+    expect(
+      text(
+        '00000000: 666c 6167 7b64 756d 705f 6f66 5f78 7864  flag{dump_of_xxd\n' +
+          '00000010: 217d                                     !}\n',
+      ),
+    ).toBe('flag{dump_of_xxd!}');
+    expect(text('0000:  66 6c 61 67')).toBe('flag');
+  });
+
+  it('reads a hexdump -C listing', () => {
+    expect(
+      text(
+        '00000000  66 6c 61 67 7b 63 61 6e  6f 6e 69 63 61 6c 7d 0a  |flag{canonical}.|\n' +
+          '00000010\n',
+      ),
+    ).toBe('flag{canonical}\n');
+  });
+
+  it('still reads colon separated bytes', () => {
+    expect(text('66:6c:61:67')).toBe('flag');
+  });
+});
