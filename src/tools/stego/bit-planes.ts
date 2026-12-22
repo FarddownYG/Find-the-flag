@@ -3,6 +3,7 @@ import { ToolError } from '../../core/errors';
 import type { Output, RgbaImage } from '../../core/types';
 import { buildWriteup, kvTable, mdTable, type WriteupSection } from '../../core/writeup';
 import { toolT } from '../../i18n/tool-text';
+import { unseenBitsNotes } from './_emd-image';
 import {
   bitPlaneImage,
   channelImage,
@@ -181,8 +182,8 @@ export default defineTool({
       expect: 'Random colormap',
     },
   ],
-  run({ image }, o) {
-    const out: Output[] = [];
+  run({ image, bytes }, o) {
+    const out: Output[] = o.mode === 'filters' ? [] : unseenBitsNotes(bytes);
     const opaque = !hasAlpha(image);
 
     if (o.mode === 'one') {

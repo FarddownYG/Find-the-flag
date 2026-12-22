@@ -7,6 +7,7 @@ import { signatureName, toolName, toolT } from '../../i18n/tool-text';
 import { latin1Decode, printableRatio, toHex, utf8Encode } from '../../lib/bytes';
 import type { Signature } from '../../lib/signatures';
 import { imageFileEnd } from './_carve';
+import { unseenBitsNotes } from './_emd-image';
 import {
   capacityBytes,
   channelsToString,
@@ -425,9 +426,9 @@ export default defineTool({
       expect: 'FTF{lsb_row0_step2}',
     },
   ],
-  run({ image }, o) {
+  run({ image, bytes: fileBytes }, o) {
     if (!image.width || !image.height) throw new ToolError(T('error.noPixels'));
-    const out: Output[] = [];
+    const out: Output[] = o.mode === 'encode' ? [] : unseenBitsNotes(fileBytes);
 
     if (o.mode === 'manual' || o.mode === 'encode') {
       const params = manualParams(image, o);

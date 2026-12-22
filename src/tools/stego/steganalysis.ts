@@ -4,6 +4,7 @@ import { registeredTools } from '../../core/tool-list';
 import type { Output, RgbaImage } from '../../core/types';
 import { buildWriteup, kvTable, mdTable, type WriteupSection } from '../../core/writeup';
 import { toolName, toolT } from '../../i18n/tool-text';
+import { unseenBitsNotes } from './_emd-image';
 import {
   channelSamples,
   chiByBands,
@@ -138,7 +139,7 @@ export default defineTool({
       expect: 'no sign of hidden data',
     },
   ],
-  run({ image }, o) {
+  run({ image, bytes }, o) {
     if (!image.width || !image.height) throw new ToolError(T('error.noPixels'));
     const { width: w, height: h } = image;
     const pixels = w * h;
@@ -199,6 +200,7 @@ export default defineTool({
             }
           : { type: 'note', level: 'success', text: T('verdict.clean') },
     );
+    out.push(...unseenBitsNotes(bytes));
     out.push({ type: 'note', level: 'info', text: T('note.detectsOnly') });
 
     // ---- chi-square ----

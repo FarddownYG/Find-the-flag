@@ -1,6 +1,7 @@
 import { encode as encodePng } from 'fast-png';
 import { decodeImageExact } from '../../core/decode-image';
-import type { RgbaImage } from '../../core/types';
+import type { Output, RgbaImage } from '../../core/types';
+import { toolT } from '../../i18n/tool-text';
 import type { Gray } from './_emd';
 
 /** Where the pixel value of the EMD groups comes from. */
@@ -119,3 +120,19 @@ export function inputIssues(bytes: Uint8Array): InputIssue[] {
   if (ascii(bytes, 0, 3) === 'GIF') return [{ kind: 'browser', format: 'GIF' }];
   return [{ kind: 'browser', format: 'image' }];
 }
+
+const T = toolT('emd');
+
+/** PNG layouts whose lowest stored bits are not in the 8-bit pixels the low-bit tools read. */
+export const unseenBitsNotes = (bytes: Uint8Array): Output[] =>
+  inputIssues(bytes).flatMap((issue): Output[] =>
+    issue.kind === 'depth16' || issue.kind === 'palette'
+      ? [
+          {
+            type: 'note',
+            level: 'warn',
+            text: T(issue.kind === 'depth16' ? 'warn.depth16' : 'warn.palette'),
+          },
+        ]
+      : [],
+  );

@@ -403,3 +403,19 @@ describe('lsb writeup', () => {
     expect(out.some((x) => x.type === 'text')).toBe(false);
   });
 });
+
+describe('LSB on PNG layouts whose low bits it cannot see', () => {
+  it('says that the low byte of a 16-bit PNG was not read', async () => {
+    const bytes = encode({
+      width: 8,
+      height: 8,
+      depth: 16,
+      channels: 1,
+      data: Uint16Array.from({ length: 64 }, (_, i) => i * 1000),
+    });
+    const input = (await prepareInput('image', { bytes })) as ImageInput;
+    const out = (await lsb.run(input, { mode: 'auto' } as never)) as Output[];
+    expect(out[0]).toMatchObject({ type: 'note', level: 'warn' });
+    expect(resultToText(out)).toContain('A message hidden in the low byte cannot be seen');
+  });
+});
