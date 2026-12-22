@@ -66,10 +66,27 @@ function execute(payload: string, out: HTMLElement, done: () => void): void {
     title: t('ui.xss.render'),
   });
   let settled = false;
+  // A payload that navigates its own frame (location = …, <meta refresh>) is stopped by THIS
+  // page's frame-src, so the attempt is reported here, not to the harness it just replaced.
+  const navigations: string[] = [];
+  let fired = false;
+  const onBlocked = (ev: SecurityPolicyViolationEvent) => {
+    if (ev.effectiveDirective !== 'frame-src' || !ev.blockedURI) return;
+    const line = `location ${ev.blockedURI}`;
+    if (!navigations.includes(line)) navigations.push(line);
+    // The harness may still report (a link, a late timer); if it is gone, this is the result.
+    setTimeout(() => finish((host) => renderResult(host, gathered({}))), 600);
+  };
+  const gathered = (data: Result): Result => ({
+    ...data,
+    executed: data.executed || fired,
+    wouldSend: [...(data.wouldSend ?? []), ...navigations],
+  });
   const finish = (render: (host: HTMLElement) => void) => {
     if (settled) return;
     settled = true;
     window.removeEventListener('message', onMessage);
+    document.removeEventListener('securitypolicyviolation', onBlocked);
     const host = h('div', { class: 'xss-report' });
     render(host);
     out.append(h('div', { class: 'xss-render-label' }, t('ui.xss.render')), frame, host);
@@ -80,11 +97,14 @@ function execute(payload: string, out: HTMLElement, done: () => void): void {
     const data = ev.data;
     if (data?.ftf === 'xss-sandbox-ready') {
       frame.contentWindow?.postMessage({ ftf: 'xss-sandbox-run', payload }, '*');
+    } else if (data?.ftf === 'xss-sandbox-fired') {
+      fired = true;
     } else if (data?.ftf === 'xss-sandbox-result') {
-      finish((host) => renderResult(host, data));
+      finish((host) => renderResult(host, gathered(data)));
     }
   };
   window.addEventListener('message', onMessage);
+  document.addEventListener('securitypolicyviolation', onBlocked);
   // The frame must be in the document to load; keep it out of view until a result is in.
   out.append(frame);
   setTimeout(() => finish((host) => host.append(note('warn', t('ui.xss.timeout')))), TIMEOUT_MS);

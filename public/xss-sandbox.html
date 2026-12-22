@@ -16,7 +16,7 @@
           anything — attempts are recorded (stubbed sinks + CSP violations) but never sent.
 
       Self-gate: if this page is ever opened top-level or framed WITHOUT that sandbox (origin is
-      then the real site, not "null"), it refuses to wire up the sink. That stops anyone turning
+      then the real site, not "null"), it refuses to run anything. That stops anyone turning
       this file into a DOM-XSS vector on the live site.
     -->
     <meta
@@ -38,14 +38,10 @@
       #gate {
         color: #a00;
       }
-      #sink {
-        min-height: 1.5em;
-      }
     </style>
   </head>
   <body>
     <div id="gate" hidden>This page runs only inside the Find The Flag XSS sandbox.</div>
-    <div id="sink" aria-live="off"></div>
     <script>
       (function () {
         'use strict';
@@ -67,7 +63,7 @@
         // 2. Record exfil attempts without performing them. Two independent nets:
         //    (a) JS sink stubs capture the exact target string and do nothing;
         //    (b) a CSP that blocks EVERY network destination, so even raw <img src>,
-        //        <script src>, CSS url()… inserted via innerHTML are stopped and reported.
+        //        <script src>, CSS url()… written into the page are stopped and reported.
         var wouldSend = [];
         var signals = [];
         var seen = Object.create(null);
@@ -79,16 +75,39 @@
           }
         }
         function signal(s) {
-          if (signals.indexOf(s) === -1) signals.push(s);
+          if (signals.indexOf(s) !== -1) return;
+          signals.push(s);
+          // Told at once: a payload that navigates this frame away leaves no later report.
+          try {
+            window.parent.postMessage({ ftf: 'xss-sandbox-fired' }, '*');
+          } catch (e) {}
         }
 
-        document.addEventListener('securitypolicyviolation', function (e) {
-          // A network destination the payload tried to reach; the browser blocked it.
+        function onViolation(e) {
+          // A network destination the payload tried to reach; the browser blocked it. That alone is
+          // no proof of execution: plain markup (<img src>, <link>) gets here without any script.
           if (e.blockedURI && e.blockedURI !== 'inline' && e.blockedURI !== 'eval') {
             record('blocked', e.effectiveDirective + ' ' + e.blockedURI);
+          }
+        }
+
+        // Navigating the top page is refused by the sandbox attribute, with an exception that
+        // names the address.
+        function onError(e) {
+          var m = /navigate the target frame(?: .*?)? to '([^']+)'/.exec(String(e.message));
+          if (m) {
+            record('top.location', m[1]);
             signal('network');
           }
-        });
+        }
+
+        // Frames of the payload have an origin of their own (the sandbox gives each a new one), so
+        // the marks put in them by markup() below can only report with a message.
+        function onChild(ev) {
+          if (ev.data && ev.data.ftf === 'xss-sandbox-child' && ev.source !== window.parent) {
+            signal('fired:frame');
+          }
+        }
 
         // Inert network sinks — capture the intended target, never call through.
         try {
@@ -145,6 +164,38 @@
             return { close: function () {}, addEventListener: function () {} };
           };
         } catch (e) {}
+        try {
+          window.open = function (u) {
+            record('window.open', String(u));
+            signal('network');
+            return null;
+          };
+        } catch (e) {}
+        try {
+          HTMLFormElement.prototype.submit = function () {
+            record('form.submit', String(this.action));
+            signal('network');
+          };
+        } catch (e) {}
+        // No CSP directive covers WebRTC in today's browsers: a STUN/TURN lookup would really leave
+        // the machine, so the constructor itself is taken away (markup() does it in child frames).
+        ['RTCPeerConnection', 'webkitRTCPeerConnection'].forEach(function (name) {
+          try {
+            Object.defineProperty(window, name, {
+              configurable: false,
+              writable: false,
+              value: function (config) {
+                var servers = '';
+                try {
+                  servers = JSON.stringify((config && config.iceServers) || []);
+                } catch (e) {}
+                record('RTCPeerConnection', servers);
+                signal('network');
+                throw new Error('Blocked by the sandbox: RTCPeerConnection');
+              },
+            });
+          } catch (e) {}
+        });
         // new Image().src = "…" is the classic cookie-exfil vector: capture the src.
         window.Image = function () {
           var el = {};
@@ -188,19 +239,47 @@
         } catch (e) {}
 
         // 3. Run the payload on request from the parent (our embedder only).
-        var sink = document.getElementById('sink');
-        function execScripts(root) {
-          // Scripts inserted via innerHTML never run; re-create them so <script> payloads also fire.
-          var scripts = root.querySelectorAll('script');
-          for (var i = 0; i < scripts.length; i++) {
-            var old = scripts[i];
-            var s = document.createElement('script');
-            for (var j = 0; j < old.attributes.length; j++) {
-              s.setAttribute(old.attributes[j].name, old.attributes[j].value);
+        var IN_FRAME =
+          "['RTCPeerConnection','webkitRTCPeerConnection'].forEach(function(n){" +
+          'Object.defineProperty(window,n,{value:undefined})});' +
+          "parent.postMessage({ftf:'xss-sandbox-child'},'*');";
+        var RUNS = /^(|module|(text|application)\/(java|ecma)script)$/i;
+
+        // The payload as a page, each script, inline handler and javascript: frame starting with a
+        // call to the proof hook: code that only sets `location` runs too, and must be seen.
+        // DOMParser runs nothing. The page is then written, not assigned to innerHTML: only markup
+        // that goes through the page's parser behaves as a reflection does (<script>,
+        // <svg onload> and <body onload> never fire from innerHTML).
+        function markup(payload) {
+          var page = new DOMParser().parseFromString(payload, 'text/html');
+          var all = page.querySelectorAll('*');
+          for (var i = 0; i < all.length; i++) {
+            var el = all[i];
+            if (el.localName === 'script' && !el.src && RUNS.test((el.type || '').trim())) {
+              el.textContent = "window.__ftfFired&&__ftfFired('script');" + el.textContent;
             }
-            s.textContent = old.textContent;
-            old.parentNode.replaceChild(s, old);
+            var names = el.getAttributeNames();
+            for (var j = 0; j < names.length; j++) {
+              var value = el.getAttribute(names[j]);
+              if (/^on/i.test(names[j])) {
+                el.setAttribute(names[j], "window.__ftfFired&&__ftfFired('handler');" + value);
+              } else if (el.localName === 'iframe' && names[j] === 'src') {
+                var js = /^\s*javascript:/i.exec(value);
+                if (js)
+                  el.setAttribute('src', 'javascript:' + IN_FRAME + value.slice(js[0].length));
+              } else if (el.localName === 'iframe' && names[j] === 'srcdoc') {
+                el.setAttribute('srcdoc', '<script>' + IN_FRAME + '<\/script>' + value);
+              }
+            }
           }
+          return '<!doctype html>' + page.documentElement.outerHTML;
+        }
+
+        // document.open() drops every listener: they go back in before the payload is parsed.
+        function listen() {
+          document.addEventListener('securitypolicyviolation', onViolation);
+          window.addEventListener('error', onError);
+          window.addEventListener('message', onChild);
         }
 
         function report(executed) {
@@ -224,18 +303,18 @@
           var data = ev.data;
           if (!data || data.ftf !== 'xss-sandbox-run' || typeof data.payload !== 'string') return;
           ran = true;
-          var titleBefore = document.title;
           try {
-            sink.innerHTML = data.payload;
-            execScripts(sink);
+            var html = markup(data.payload);
+            document.open();
+            listen();
+            document.write(html);
+            document.close();
           } catch (e) {
-            signal('error:' + (e && e.message ? e.message : e));
+            report(false);
           }
           // Give async handlers (img onerror, timers) a moment, then report.
           setTimeout(function () {
-            if (document.title !== titleBefore) signal('title:' + document.title);
-            var executed = signals.length > 0;
-            report(executed);
+            report(signals.length > 0);
           }, 250);
         });
 
