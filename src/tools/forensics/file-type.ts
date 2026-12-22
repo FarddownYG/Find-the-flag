@@ -4,19 +4,67 @@ import { formatSize, indexOfBytes, latin1Decode, printableRatio, toHex } from '.
 import { tOr } from '../../i18n';
 import { signatureName, toolT } from '../../i18n/tool-text';
 import { identify, SIGNATURES, type Signature } from '../../lib/signatures';
+import { parseZip } from './_zip';
 
 const T = toolT('file-type');
 
 /** ZIP-based formats are told apart by the names of their entries. */
-const ZIP_FLAVOURS: [string, () => string][] = [
-  ['word/', () => T('flavour.docx')],
-  ['xl/', () => T('flavour.xlsx')],
-  ['ppt/', () => T('flavour.pptx')],
-  ['AndroidManifest.xml', () => T('flavour.apk')],
-  ['META-INF/MANIFEST.MF', () => T('flavour.jar')],
-  ['mimetypeapplication/vnd.oasis', () => T('flavour.odf')],
-  ['mimetypeapplication/epub', () => T('flavour.epub')],
+const ZIP_FLAVOURS: [RegExp, () => string][] = [
+  [/^word\//, () => T('flavour.docx')],
+  [/^xl\//, () => T('flavour.xlsx')],
+  [/^ppt\//, () => T('flavour.pptx')],
+  [/^AndroidManifest\.xml$/, () => T('flavour.apk')],
+  [/^META-INF\/MANIFEST\.MF$/, () => T('flavour.jar')],
 ];
+
+function zipFlavour(b: Uint8Array): string | null {
+  // OpenDocument and EPUB start with a stored "mimetype" entry: name and content side by side.
+  const head = latin1Decode(b.subarray(30, 80));
+  if (head.startsWith('mimetypeapplication/vnd.oasis')) return T('flavour.odf');
+  if (head.startsWith('mimetypeapplication/epub')) return T('flavour.epub');
+  const names = parseZip(b)?.entries.map((e) => e.name) ?? [];
+  return ZIP_FLAVOURS.find(([re]) => names.some((n) => re.test(n)))?.[1]() ?? null;
+}
+
+/** Other extensions a format goes by, keyed by the extension in the signature table. */
+const SAME_AS: Record<string, string> = {
+  zip: 'docx docm dotx xlsx xlsm xltx pptx pptm potx ppsx odt ods odp odg jar war ear aar apk xapk epub ipa xpi cbz kmz whl nupkg vsix 3mf',
+  jpg: 'jpeg jpe jfif',
+  tif: 'tiff dng cr2 nef arw',
+  gz: 'tgz svgz',
+  bz2: 'tbz tbz2',
+  xz: 'txz',
+  zst: 'tzst',
+  sqlite: 'db db3 sqlite3 sqlitedb s3db',
+  elf: 'so o ko out axf bin',
+  exe: 'dll sys ocx scr cpl efi drv com',
+  macho: 'dylib o bundle',
+  doc: 'xls ppt msi dot xlt pps pub msg vsd db',
+  mp4: 'm4a m4v mov 3gp 3g2 m4b m4r qt',
+  mkv: 'webm mka mks mk3d',
+  ogg: 'oga ogv opus ogx spx',
+  mp3: 'mpga',
+  aiff: 'aif aifc',
+  heic: 'heif',
+  ps: 'eps ai',
+  pdf: 'ai',
+  deb: 'a ar lib udeb ipk',
+  pcap: 'cap dmp',
+  pcapng: 'ntar',
+  img: 'dd raw',
+  mid: 'midi',
+  html: 'htm xhtml',
+  pem: 'crt cer key pub asc',
+  key: 'pem',
+  der: 'crt cer p12 pfx p7b',
+};
+
+/** Does this extension contradict the content? Text-like (weak) matches prove little. */
+function wrongExtension(ext: string, best: Signature): boolean {
+  if (ext === best.ext || SAME_AS[best.ext]?.split(' ').includes(ext)) return false;
+  // A script is .py as well as .sh, a text with a BOM can be .csv: only a binary name is wrong.
+  return !best.weak || (ext !== 'txt' && SIGNATURES.some((s) => !s.weak && s.ext === ext));
+}
 
 /** Signatures whose first bytes are within 1-2 bit-flips/bytes of this header: likely tampered. */
 function nearMisses(b: Uint8Array): { sig: Signature; diff: number }[] {
@@ -72,9 +120,8 @@ export default defineTool({
     if (best) entries.push([T('kv.extension'), `.${best.ext}`]);
     if (best?.mime) entries.push([T('kv.mime'), best.mime]);
     if (best?.id === 'zip') {
-      const names = latin1Decode(bytes.subarray(0, Math.min(bytes.length, 1 << 20)));
-      const flavour = ZIP_FLAVOURS.find(([needle]) => names.includes(needle));
-      if (flavour) entries.push([T('kv.zipFlavour'), flavour[1]()]);
+      const flavour = zipFlavour(bytes);
+      if (flavour) entries.push([T('kv.zipFlavour'), flavour]);
     }
     entries.push(
       [T('kv.size'), T('value.size', { size: formatSize(bytes.length), count: bytes.length })],
@@ -83,7 +130,7 @@ export default defineTool({
     out.push({ type: 'kv', label: T('label.identification'), entries });
 
     const ext = name?.includes('.') ? name.split('.').pop()!.toLowerCase() : null;
-    if (best && ext && ext !== best.ext && !matches.some((m) => m.ext === ext)) {
+    if (best && ext && wrongExtension(ext, best) && !matches.some((m) => m.ext === ext)) {
       out.push({
         type: 'note',
         level: 'warn',
