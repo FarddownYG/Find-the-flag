@@ -13,6 +13,14 @@ const value = (code: string): unknown => runInNewContext(code, { x: 1 });
 const rules = (code: string): PeelRule[] =>
   peel(code).rounds.flatMap((r) => r.steps.map((s) => s.rule));
 
+describe('folding keeps the words apart', () => {
+  // The form javascript-obfuscator writes with numbersToExpressions, compact.
+  it.each([
+    ['switch(i){case-0x1f+0x20:f()}', 'switch(i){case 1:f()}'],
+    ['function g(){return-0x5+0x9}', 'function g(){return 4}'],
+  ])('%s', (src, want) => expect(peel(src).code).toBe(want));
+});
+
 describe('hostile nesting', () => {
   it('survives thousands of nested templates', () => {
     expect(() => peel('`${'.repeat(100_000))).not.toThrow();

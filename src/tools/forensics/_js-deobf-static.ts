@@ -200,12 +200,22 @@ const isPunct = (v: View, k: number, text: string): boolean =>
 const isWord = (v: View, k: number, text: string): boolean =>
   tokAt(v, k)?.kind === 'word' && textAt(v, k) === text;
 
+/** Two characters that would read as one token side by side. */
+const glues = (a: string | undefined, b: string | undefined): boolean =>
+  a !== undefined &&
+  b !== undefined &&
+  ((/[\w$]/.test(a) && /[\w$]/.test(b)) || (/[+-]/.test(a) && a === b));
+
 function applyEdits(src: string, edits: Edit[]): string {
   let out = '';
   let at = 0;
   for (const e of edits.sort((a, b) => a.start - b.start)) {
     if (e.start < at) continue;
-    out += src.slice(at, e.start) + e.text;
+    out += src.slice(at, e.start);
+    // `case-0x1+2:` and `return(1+2)in x` have no space to keep the words apart once folded.
+    if (e.text && glues(out.at(-1), e.text[0])) out += ' ';
+    out += e.text;
+    if (e.text && glues(e.text.at(-1), src[e.end])) out += ' ';
     at = e.end;
   }
   return out + src.slice(at);
