@@ -31,7 +31,8 @@ const KIND_LABEL: Record<KrbKind, string> = {
 /** The exact GPU commands for one hash. */
 function commands(f: KrbFinding): string {
   const hc = `hashcat -m ${f.mode} hash.txt rockyou.txt`;
-  const jtr = `john --format=${f.john} hash.txt --wordlist=rockyou.txt`;
+  const file = f.johnHash === f.hash ? 'hash.txt' : 'john.txt';
+  const jtr = `john --format=${f.john} ${file} --wordlist=rockyou.txt`;
   return `${hc}\n${jtr}`;
 }
 
@@ -135,7 +136,8 @@ export default defineTool({
     if (bytes.length === 0) throw new ToolError(T('error.empty'));
     if (!looksLikeCapture(bytes)) throw new ToolError(T('error.notCapture'));
 
-    const findings = extractKerberos(analyze(bytes).pkts);
+    const capture = analyze(bytes);
+    const findings = extractKerberos(capture.pkts, capture.streams);
     if (findings.length === 0) return diagnostics(bytes);
 
     const out: Output[] = [];
@@ -162,7 +164,15 @@ export default defineTool({
 
     for (const f of findings) {
       out.push({ type: 'text', label: `${KIND_LABEL[f.kind]} — ${principal(f)}`, value: f.hash });
+      if (f.johnHash !== f.hash)
+        out.push({ type: 'text', label: `John (${f.john})`, value: f.johnHash });
       out.push({ type: 'text', label: T('gpu', { mode: f.mode }), value: commands(f) });
+      if (f.kind === 'krb5tgs' && f.etype !== 23)
+        out.push({
+          type: 'note',
+          level: 'warn',
+          text: T('note.aesSalt', { user: f.user, spn: f.spn, realm: f.realm.toUpperCase() }),
+        });
     }
 
     // In-browser crack of weak AS-REQ pre-auth passwords (krb5pa only; verified by decryption).
@@ -199,6 +209,7 @@ export default defineTool({
 
     // A single hash file plus a step-by-step writeup, ready to download.
     const hashesTxt = `${findings.map((f) => f.hash).join('\n')}\n`;
+    const johnTxt = `${findings.map((f) => f.johnHash).join('\n')}\n`;
     const writeup = buildWriteup(
       [
         {
@@ -231,6 +242,9 @@ export default defineTool({
       label: T('files'),
       files: [
         { name: 'hash.txt', data: utf8Encode(hashesTxt), note: T('file.hash') },
+        ...(johnTxt === hashesTxt
+          ? []
+          : [{ name: 'john.txt', data: utf8Encode(johnTxt), note: 'John the Ripper' }]),
         { name: 'kerberos-writeup.md', data: utf8Encode(writeup), note: T('file.writeup') },
       ],
     });

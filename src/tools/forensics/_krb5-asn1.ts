@@ -7,7 +7,7 @@
  * Not a general ASN.1 library: no real/bitstring/float support, high tag numbers only where
  * Kerberos uses them, length capped to the buffer.
  */
-import { latin1Decode } from '../../lib/bytes';
+import { isValidUtf8, latin1Decode, utf8Decode } from '../../lib/bytes';
 
 export const KRB_AP = { AS_REQ: 10, AS_REP: 11, TGS_REQ: 12, TGS_REP: 13, KRB_ERROR: 30 } as const;
 /** padata-type for the encrypted pre-authentication timestamp (RFC 4120 §5.2.7.2). */
@@ -120,17 +120,20 @@ export function decodeEncryptedData(content: Uint8Array): EncryptedData {
   };
 }
 
+/** KerberosString text: Windows and MIT both send UTF-8 for non-ASCII names. */
+const krbText = (b: Uint8Array): string => (isValidUtf8(b) ? utf8Decode(b) : latin1Decode(b));
+
 /** PrincipalName ::= SEQUENCE { name-type [0], name-string [1] SEQUENCE OF GeneralString }. */
 export function decodePrincipalName(content: Uint8Array): string[] {
   const seq = children(readTlv(content, 0).content);
   const nameStr = ctx(seq, 1);
   if (!nameStr) return [];
-  return children(readTlv(nameStr, 0).content).map((t) => latin1Decode(t.content));
+  return children(readTlv(nameStr, 0).content).map((t) => krbText(t.content));
 }
 
 /** A GeneralString / KerberosString value (realm etc.). */
 export function decodeKerberosString(content: Uint8Array): string {
-  return latin1Decode(readTlv(content, 0).content);
+  return krbText(readTlv(content, 0).content);
 }
 
 export interface KdcReq {

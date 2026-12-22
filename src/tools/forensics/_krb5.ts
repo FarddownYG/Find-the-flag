@@ -11,7 +11,7 @@
  * The extractor never cracks here — it produces the exact `-m <mode>` string and the command to
  * run on a GPU. Cracking a weak password in the browser is a separate, optional step.
  */
-import { toHex } from '../../lib/bytes';
+import { indexOfBytes, toHex, u32be } from '../../lib/bytes';
 import {
   decodeEncryptedData,
   decodeKdcRep,
@@ -21,6 +21,7 @@ import {
   PA_ENC_TIMESTAMP,
 } from './_krb5-asn1';
 import type { Decoded } from './_pcap-decode';
+import { buildStreams, type Stream } from './_pcap-streams';
 
 export type KrbKind = 'krb5pa' | 'krb5asrep' | 'krb5tgs';
 
@@ -38,6 +39,8 @@ export interface KrbFinding {
   spn: string;
   /** The ready-to-crack hashcat string. */
   hash: string;
+  /** The same hash in John's own syntax (equal to `hash` when they agree). */
+  johnHash: string;
   /** 1-based packet number it came from, and its capture time (seconds). */
   packet: number;
   time: number;
@@ -54,7 +57,7 @@ const MODE: Record<KrbKind, Record<number, number>> = {
 
 const JOHN: Record<KrbKind, (etype: number) => string> = {
   krb5pa: (e) => (e === 23 ? 'krb5pa-md5' : 'krb5pa-sha1'),
-  krb5tgs: () => 'krb5tgs',
+  krb5tgs: (e) => (e === 23 ? 'krb5tgs' : 'krb5tgs-sha1'),
   krb5asrep: () => 'krb5asrep',
 };
 
@@ -81,11 +84,29 @@ function splitChecksum(etype: number, cipher: Uint8Array): { checksum: string; e
 }
 
 function krb5paString(user: string, realm: string, etype: number, cipher: Uint8Array): string {
-  const hex = toHex(cipher);
-  // RC4 keeps hashcat's empty salt field ($$); AES has no salt field at all.
+  // RC4 keeps hashcat's empty salt field ($$) and puts the checksum LAST: on the wire it comes
+  // first (hashcat module_07500: <enc timestamp><checksum>). AES is copied as it was sent.
   return etype === 23
-    ? `$krb5pa$23$${user}$${realm}$$${hex}`
-    : `$krb5pa$${etype}$${user}$${realm}$${hex}`;
+    ? `$krb5pa$23$${user}$${realm}$$${toHex(cipher.subarray(16))}${toHex(cipher.subarray(0, 16))}`
+    : `$krb5pa$${etype}$${user}$${realm}$${toHex(cipher)}`;
+}
+
+/**
+ * The same hash as John reads it. John wants an (empty) salt field in an AES krb5pa, and
+ * `salt$edata$checksum` for an AES krb5asrep; everything else it shares with hashcat.
+ */
+function johnString(f: {
+  kind: KrbKind;
+  etype: number;
+  user: string;
+  realm: string;
+  cipher: Uint8Array;
+  hash: string;
+}): string {
+  if (f.etype === 23 || f.kind === 'krb5tgs') return f.hash;
+  if (f.kind === 'krb5pa') return `$krb5pa$${f.etype}$${f.user}$${f.realm}$$${toHex(f.cipher)}`;
+  const { checksum, edata } = splitChecksum(f.etype, f.cipher);
+  return `$krb5asrep$${f.etype}$${f.realm.toUpperCase()}${f.user}$${edata}$${checksum}`;
 }
 
 function krb5tgsString(
@@ -110,9 +131,38 @@ function krb5asrepString(user: string, realm: string, etype: number, cipher: Uin
     : `$krb5asrep$${etype}$${user}$${realm}$${checksum}$${edata}`;
 }
 
-/** Collect candidate Kerberos DER messages from the transport payloads on port 88. */
-function kerberosMessages(pkts: Decoded[]): { der: Uint8Array; packet: number; time: number }[] {
-  const out: { der: Uint8Array; packet: number; time: number }[] = [];
+interface KrbMessage {
+  der: Uint8Array;
+  packet: number;
+  time: number;
+}
+
+/**
+ * Length-prefixed Kerberos messages of the reassembled TCP streams: a ticket with its PAC is
+ * usually larger than one segment, so reading packet by packet would miss it.
+ */
+function streamMessages(pkts: Decoded[], streams: Stream[]): KrbMessage[] {
+  const out: KrbMessage[] = [];
+  for (const s of streams) {
+    if (s.transport !== 'TCP' || (s.serverPort !== 88 && s.clientPort !== 88)) continue;
+    for (const data of [s.c2s, s.s2c]) {
+      for (let o = 0; o + 4 < data.length;) {
+        const len = u32be(data, o);
+        const der = data.subarray(o + 4, o + 4 + len);
+        if (der.length < len || kerberosApp(der) === null) break;
+        const head = data.subarray(o, o + 24);
+        const p = pkts.find((x) => x.stream === s.index && indexOfBytes(x.payload, head) >= 0);
+        out.push({ der, packet: p?.no ?? s.firstPkt, time: p?.time ?? s.firstTime });
+        o += 4 + len;
+      }
+    }
+  }
+  return out;
+}
+
+/** Collect candidate Kerberos DER messages on port 88, in capture order. */
+function kerberosMessages(pkts: Decoded[], streams: Stream[]): KrbMessage[] {
+  const out = streamMessages(pkts, streams);
   for (const p of pkts) {
     if (p.bad || !p.transport || p.transport === 'icmp') continue;
     if (p.sport !== 88 && p.dport !== 88) continue;
@@ -120,12 +170,11 @@ function kerberosMessages(pkts: Decoded[]): { der: Uint8Array; packet: number; t
     let der = p.payload;
     if (p.transport === 'tcp') {
       // Kerberos over TCP prefixes each message with a 4-byte big-endian length.
-      const len = (der[0]! << 24) | (der[1]! << 16) | (der[2]! << 8) | der[3]!;
-      if (der.length >= 4 && len === der.length - 4) der = der.subarray(4);
+      if (der.length >= 4 && u32be(der, 0) === der.length - 4) der = der.subarray(4);
     }
     if (kerberosApp(der) !== null) out.push({ der, packet: p.no, time: p.time });
   }
-  return out;
+  return out.sort((a, b) => a.packet - b.packet);
 }
 
 function finding(
@@ -150,14 +199,18 @@ function finding(
     realm,
     spn,
     hash,
+    johnHash: johnString({ kind, etype, user, realm, cipher, hash }),
     packet,
     time,
     cipher,
   };
 }
 
-/** Extract every crackable Kerberos hash from a decoded capture's packets. */
-export function extractKerberos(pkts: Decoded[]): KrbFinding[] {
+/** Extract every crackable Kerberos hash from a decoded capture's packets and streams. */
+export function extractKerberos(
+  pkts: Decoded[],
+  streams: Stream[] = buildStreams(pkts),
+): KrbFinding[] {
   const out: KrbFinding[] = [];
   const seen = new Set<string>();
   const push = (f: KrbFinding | null) => {
@@ -167,7 +220,7 @@ export function extractKerberos(pkts: Decoded[]): KrbFinding[] {
     }
   };
 
-  for (const { der, packet, time } of kerberosMessages(pkts)) {
+  for (const { der, packet, time } of kerberosMessages(pkts, streams)) {
     const app = kerberosApp(der);
     try {
       if (app === KRB_AP.AS_REQ || app === KRB_AP.TGS_REQ) {
