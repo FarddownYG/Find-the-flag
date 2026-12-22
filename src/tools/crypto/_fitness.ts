@@ -11,6 +11,7 @@ import {
   TRI_STEP,
 } from './_ngrams';
 import { plaintextScore } from '../../lib/english';
+import { segmentWords } from '../../lib/readability';
 
 /**
  * English fitness from quadgram log-probabilities (letters only, A-Z).
@@ -107,6 +108,15 @@ export function englishness(text: string): number {
  */
 export function rankScore(text: string): number {
   return 0.4 * plaintextScore(text) + 0.6 * englishness(text);
+}
+
+/**
+ * Before a solver says its answer "reads like English": most of its letters must fall into
+ * English words. Letter statistics alone cannot tell, a solver optimises them on any input
+ * (French under an English substitution solver scores almost like English).
+ */
+export function readsAsEnglish(text: string): boolean {
+  return segmentWords(text.slice(0, 3000), 'en').coverage >= 0.72;
 }
 
 export const FITNESS_SCALE = SCALE;

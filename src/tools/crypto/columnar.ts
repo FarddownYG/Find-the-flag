@@ -3,7 +3,7 @@ import { ToolError } from '../../core/errors';
 import type { Output } from '../../core/types';
 import { toolT } from '../../i18n/tool-text';
 import { flagForm, preview } from './_classical';
-import { rankScore as rankText } from './_fitness';
+import { rankScore as rankText, readsAsEnglish } from './_fitness';
 import {
   allRoutes,
   columnarPermutation,
@@ -307,8 +307,8 @@ interface Ranked {
   score: number;
 }
 
-function reliableNote(best: number, letters: number): Output {
-  return best > 55 && letters >= MIN_LETTERS
+function reliableNote(plain: string, letters: number): Output {
+  return rankScore(plain) > 55 && readsAsEnglish(plain) && letters >= MIN_LETTERS
     ? { type: 'note', level: 'success', text: T('note.readable') }
     : { type: 'note', level: 'warn', text: T('note.notReadable') };
 }
@@ -376,7 +376,7 @@ function solveKey(cells: string[], o: Settings): Output[] {
     },
   ];
   if (siblings.length > 1) out.push({ type: 'note', level: 'info', text: T('note.siblings') });
-  out.push(reliableNote(rankScore(best.plain), sol.letters));
+  out.push(reliableNote(best.plain, sol.letters));
   out.push({
     type: 'note',
     level: 'info',
@@ -468,7 +468,7 @@ function solveRoute(cells: string[], o: Settings): Output[] {
         ]),
       highlight: [0],
     },
-    reliableNote(best.score, cells.length),
+    reliableNote(best.plain, cells.length),
     {
       type: 'note',
       level: 'info',
@@ -520,7 +520,7 @@ function solveScytale(cells: string[]): Output[] {
         .map((r) => [r.rows, r.columns, r.score.toFixed(1), preview(r.plain, 64)]),
       highlight: [0],
     },
-    reliableNote(best.score, cells.length),
+    reliableNote(best.plain, cells.length),
   ];
 }
 

@@ -2,7 +2,7 @@ import { defineTool, text, toggle } from '../../core/define';
 import { ToolError } from '../../core/errors';
 import { toolT } from '../../i18n/tool-text';
 import { ALPHABET, letterIndex, letterLike } from './_classical';
-import { toCodes } from './_fitness';
+import { readsAsEnglish, toCodes } from './_fitness';
 import { solveCodes } from './_substitution';
 
 const T = toolT('substitution');
@@ -230,7 +230,7 @@ export default defineTool({
       ];
     }
     const sol = autoSolve(input);
-    const reliable = sol.letters >= 100 && sol.fitness > -5.4;
+    const reliable = sol.letters >= 100 && sol.fitness > -5.4 && readsAsEnglish(sol.text);
     return [
       { type: 'text', label: T('label.best'), value: sol.text },
       {
