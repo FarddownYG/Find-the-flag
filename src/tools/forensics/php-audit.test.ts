@@ -90,6 +90,108 @@ describe('refuting false positives (adequate control present)', () => {
   });
 });
 
+// One vulnerable (or safe) shape per line, the usual ones of CTF and legacy code. The expected class
+// is what the code does when PHP runs it; '' means that nothing is exploitable.
+describe('common PHP shapes', () => {
+  const cases: [string, string, VulnClass | ''][] = [
+    ['echo shell_exec', "<?php echo shell_exec($_GET['cmd']);", 'cmd'],
+    [
+      'interp query',
+      "<?php $id=$_GET['id'];\n$q=\"SELECT * FROM u WHERE id='$id'\";\nmysqli_query($c,$q);",
+      'sqli',
+    ],
+    ['interp direct', '<?php mysqli_query($c,"SELECT * FROM u WHERE id=$_GET[id]");', 'sqli'],
+    ['interp include', '<?php $p=$_GET[\'p\']; include "pages/$p.php";', 'lfi'],
+    [
+      'heredoc',
+      "<?php $id=$_GET['id'];\n$q=<<<SQL\nSELECT * FROM u WHERE id=$id\nSQL;\n$db->query($q);",
+      'sqli',
+    ],
+    [
+      'one cleaned, one not',
+      "<?php $db->query('SELECT 1 WHERE a='.intval($_GET['a']).\" AND b='\".$_GET['b'].\"'\");",
+      'sqli',
+    ],
+    [
+      'escape unquoted',
+      '<?php $id=mysqli_real_escape_string($c,$_GET[\'id\']);\nmysqli_query($c,"SELECT * FROM u WHERE id=".$id);',
+      'sqli',
+    ],
+    [
+      'escape quoted',
+      '<?php $id=mysqli_real_escape_string($c,$_GET[\'id\']);\nmysqli_query($c,"SELECT * FROM u WHERE id=\'".$id."\'");',
+      '',
+    ],
+    [
+      'escape quoted interp',
+      "<?php $id=mysqli_real_escape_string($c,$_GET['id']);\nmysqli_query($c,\"SELECT * FROM u WHERE id='$id'\");",
+      '',
+    ],
+    [
+      'escape unquoted interp',
+      '<?php $id=mysqli_real_escape_string($c,$_GET[\'id\']);\nmysqli_query($c,"SELECT * FROM u WHERE id=$id");',
+      'sqli',
+    ],
+    ['md5 password', '<?php $db->query("SELECT * FROM u WHERE p=\'".md5($_POST[\'p\'])."\'");', ''],
+    [
+      'raw md5',
+      '<?php $db->query("SELECT * FROM u WHERE p=\'".md5($_POST[\'p\'],true)."\'");',
+      'sqli',
+    ],
+    ['document_root', "<?php include $_SERVER['DOCUMENT_ROOT'].'/inc/head.php';", ''],
+    [
+      'user agent',
+      '<?php $db->query("INSERT INTO l VALUES(\'".$_SERVER[\'HTTP_USER_AGENT\']."\')");',
+      'sqli',
+    ],
+    ['pdo exec', "<?php $pdo->exec('DELETE FROM u WHERE id='.$_GET['id']);", 'sqli'],
+    ['method named system', "<?php $this->system($_GET['x']);", ''],
+    ['no tag', "$c = $_GET['c'];\nsystem($c);", 'cmd'],
+    ['assign in if', "<?php if ($x = $_GET['a']) { $y = (int)$x; }\nsystem($x);", 'cmd'],
+    [
+      'preg /m bypass',
+      "<?php $ip=$_GET['ip'];\nif(!preg_match('/^[0-9.]+$/m',$ip)) die();\nsystem('ping '.$ip);",
+      'cmd',
+    ],
+    [
+      'preg ok',
+      "<?php $ip=$_GET['ip'];\nif(!preg_match('/^[0-9.]+$/',$ip)) die();\nsystem('ping '.$ip);",
+      '',
+    ],
+    [
+      'append clean to dirty',
+      "<?php $q='a='.$_GET['a'];\n$q.=intval($_GET['b']);\nsystem($q);",
+      'cmd',
+    ],
+    ['cast other operand', "<?php system('x '.(int)$_GET['n'].' '.$_GET['f']);", 'cmd'],
+    ['cast', "<?php system('x '.(int)$_GET['n']);", ''],
+    ['static call', "<?php DB::query($_GET['q']);", ''],
+    ['eval post', "<?php @eval($_POST['x']);", 'code'],
+    ['unserialize cookie', "<?php $o=unserialize(base64_decode($_COOKIE['u']));", 'unserialize'],
+    ['short echo', "<h1><?= $_GET['n'] ?></h1>", 'xss'],
+    ['foreach', '<?php foreach($_GET as $k=>$v){ system($v); }', 'cmd'],
+    ['escapeshellarg', "<?php system('ls '.escapeshellarg($_GET['d']));", ''],
+    [
+      'html escape is not sql',
+      "<?php $n=htmlspecialchars($_GET['n']); $db->query(\"SELECT '$n'\");",
+      'sqli',
+    ],
+    ['list', "<?php list($a,$b)=explode(':',$_GET['x']); system($b);", 'cmd'],
+    ['dollar curly', '<?php $a=$_GET[\'a\']; system("ping {$a}");', 'cmd'],
+  ];
+  for (const [name, src, want] of cases) {
+    it(name, () => expect([...new Set(classes(src))]).toEqual(want ? [want] : []));
+  }
+
+  it('reads a hostile file in linear time', () => {
+    const t0 = performance.now();
+    for (const part of ['\n', 'rand();\n', '(md5($a)==1)', ')==', '$a=$_GET[1];']) {
+      analyze('<?php ' + part.repeat(150_000 / part.length));
+    }
+    expect(performance.now() - t0).toBeLessThan(10_000);
+  });
+});
+
 describe('type juggling and magic hashes', () => {
   it('reports a 0e magic-hash comparison with high confidence', () => {
     const f = find("<?php if (md5($_GET['p']) == '0e12345678901234567890') {}", 'juggle')!;

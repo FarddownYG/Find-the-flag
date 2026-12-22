@@ -62,6 +62,7 @@ const OPS = [
   '??',
   '?->',
 ];
+const REQUEST_READ = /\$_(GET|POST|REQUEST|COOKIE|FILES|SERVER)\b/;
 const PUNC = new Set(['(', ')', '{', '}', '[', ']', ',', ';']);
 
 /** Variables interpolated in a double-quoted / heredoc / backtick body: $name, ${name}, {$name…}. */
@@ -78,7 +79,8 @@ export function lexPhp(src: string): Token[] {
   const tokens: Token[] = [];
   let i = 0;
   let line = 1;
-  let inPhp = false;
+  // A fragment pasted without its opening tag is still PHP when it reads a request.
+  let inPhp = !src.includes('<?') && REQUEST_READ.test(src);
   const n = src.length;
   const adv = (s: string) => {
     for (let k = 0; k < s.length; k++) if (s[k] === '\n') line++;
