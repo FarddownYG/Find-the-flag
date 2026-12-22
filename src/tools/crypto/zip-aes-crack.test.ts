@@ -1,3 +1,4 @@
+import { createHmac, pbkdf2Sync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { resultToText } from '../../core/result-text';
@@ -21,8 +22,19 @@ describe('zip-aes-crack tool', () => {
     expect(r).toContain('$zip2$*0*3*0*');
     expect(r).toContain('hashcat -m 13600');
     expect(r).toMatch(
-      /\$zip2\$\*0\*3\*0\*[0-9a-f]{32}\*[0-9a-f]{4}\*[0-9a-f]+\*\*[0-9a-f]{20}\*\$\/zip2\$/,
+      /\$zip2\$\*0\*3\*0\*[0-9a-f]{32}\*[0-9a-f]{4}\*[0-9a-f]+\*[0-9a-f]+\*[0-9a-f]{20}\*\$\/zip2\$/,
     );
+  });
+
+  // What hashcat -m 13600 and John do with the line, redone with node:crypto (not the tool's code).
+  it('exports a line the password can be checked against', async () => {
+    const line = /\$zip2\$\*\S+/.exec(await run(sample(), NO))![0];
+    const [, , , , salt, , len, data, auth] = line.split('*') as string[];
+    const cipher = Buffer.from(data!, 'hex');
+    expect(cipher.length).toBe(parseInt(len!, 16));
+    const dk = pbkdf2Sync('infected', Buffer.from(salt!, 'hex'), 1000, 66, 'sha1');
+    const mac = createHmac('sha1', dk.subarray(32, 64)).update(cipher).digest('hex');
+    expect(mac.slice(0, 20)).toBe(auth);
   });
 
   it('cracks the weak password and confirms it with the authentication code', async () => {

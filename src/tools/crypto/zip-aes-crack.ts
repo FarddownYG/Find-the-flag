@@ -62,11 +62,17 @@ function readEntries(bytes: Uint8Array): AesEntry[] {
   return out;
 }
 
-/** The hashcat `$zip2$` line (mode 13600). */
+/** Longest ciphertext hashcat's mode 13600 loads. */
+const HASHCAT_MAX = 8192;
+
+/**
+ * The hashcat / John `$zip2$` line (mode 13600). The ciphertext is part of it: the crackers
+ * compute the authentication code over it, so a line without it can never match.
+ */
 function zip2Hash(e: AesEntry): string {
   return `$zip2$*0*${e.strength}*0*${toHex(e.salt)}*${toHex(e.verify)}*${e.ciphertext.length.toString(
     16,
-  )}**${toHex(e.authCode)}*$/zip2$`;
+  )}*${toHex(e.ciphertext)}*${toHex(e.authCode)}*$/zip2$`;
 }
 
 const onProgress = pageCaller()
@@ -133,7 +139,18 @@ export default defineTool({
       rows: entries.map((e) => [e.name || '—', `AES-${STRENGTH[e.strength]!.key * 8}`, '13600']),
     });
 
-    const hashes = entries.map(zip2Hash);
+    const fits = entries.filter((e) => e.ciphertext.length <= HASHCAT_MAX);
+    const smallest = entries.reduce((a, b) => (b.ciphertext.length < a.ciphertext.length ? b : a));
+    const hashes = (fits.length ? fits : [smallest]).map(zip2Hash);
+    if (fits.length < entries.length) {
+      out.push({
+        type: 'note',
+        level: fits.length ? 'info' : 'warn',
+        text: fits.length
+          ? T('note.tooBig', { count: entries.length - fits.length })
+          : T('note.allTooBig'),
+      });
+    }
     out.push({ type: 'text', label: T('hash'), value: hashes.join('\n') });
     out.push({
       type: 'text',

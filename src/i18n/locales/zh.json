@@ -10654,6 +10654,8 @@
   "tool.zip-aes-crack.gpu": "在 GPU 上破解",
   "tool.zip-aes-crack.hash": "$zip2$ hash",
   "tool.zip-aes-crack.name": "WinZip AES 破解器",
+  "tool.zip-aes-crack.note.allTooBig": "所有条目都超过 8 KiB，超出 hashcat 13600 模式的上限。已导出最小条目的 hash：请用 John the Ripper 破解。",
+  "tool.zip-aes-crack.note.tooBig_other": "有 {count} 个超过 8 KiB 的条目未写入 hash 文件：hashcat 的 13600 模式不加载更长的数据。同一压缩包的条目通常共用一个密码。",
   "tool.zip-aes-crack.options.crack.hint": "为每个候选密码推导 PBKDF2-HMAC-SHA1 并检查认证码——这里只能找到弱密码。导出 $zip2$ hash 以便在 GPU 上运行。",
   "tool.zip-aes-crack.options.crack.label": "对密码尝试一个简短的词表",
   "tool.zip-aes-crack.options.wordlist.hint": "从磁盘流式读取，任意大小（rockyou.txt，支持 .gz）；先试内置列表。",
