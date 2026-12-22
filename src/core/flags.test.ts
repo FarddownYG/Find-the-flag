@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildFlagRegex, findFlags, selectFlags } from './flags';
+import { buildFlagRegex, findFlags, flagConfidence, selectFlags } from './flags';
 
 const re = buildFlagRegex();
 
@@ -50,5 +50,35 @@ describe('flags', () => {
     const custom = String.raw`RM\[[a-z]+\]`;
     const r = buildFlagRegex(custom);
     expect([...selectFlags('noise RM[gg] aa{1} bb{2} cc{3} dd{4}', r, custom)]).toEqual(['RM[gg]']);
+  });
+
+  it('does not take CSS, literals or LaTeX for flags', () => {
+    for (const code of [
+      'body{margin:0;font:16px sans-serif}a{color:#06c}.nav{display:flex}',
+      'p := point{1,2}; m := map[string]int{"a":1}',
+      'if(x){f()}else{throw(e)}',
+      '\\documentclass{article} \\textbf{note}',
+      'key{1,2} set{1,2,3}',
+      'return uint64{p.lostExtra}',
+    ]) {
+      expect([...selectFlags(code, re)], code).toEqual([]);
+    }
+    expect([...selectFlags('grey{w3_l0v3_it} SEKAI{a,b}', re)]).toEqual([
+      'grey{w3_l0v3_it}',
+      'SEKAI{a,b}',
+    ]);
+  });
+
+  it('finds a flag after hundreds of lookalikes', () => {
+    const css = Array.from({ length: 700 }, (_, i) => `aa${i}{x${i}y}`).join('\n');
+    expect([...selectFlags(`${css}\nflag{at_the_end}`, re)]).toEqual(['flag{at_the_end}']);
+  });
+
+  it('grades a flag-shaped token by its format', () => {
+    expect(flagConfidence('flag{x}')).toBe('confirmed');
+    expect(flagConfidence('picoCTF{a,b}')).toBe('confirmed');
+    expect(flagConfidence('synt{ebg13_vf}')).toBe('probable');
+    expect(flagConfidence('textbf{note}')).toBe('candidate');
+    expect(flagConfidence('nav{display:flex}')).toBe('candidate');
   });
 });

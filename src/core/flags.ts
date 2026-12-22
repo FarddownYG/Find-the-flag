@@ -42,7 +42,42 @@ export function findFlags(text: string, re: RegExp, limit = 50): FlagSpan[] {
   return out;
 }
 
-export const KNOWN_PREFIX = /^(flag|ctf|[a-z0-9]*ctf|htb|thm|key|secret)\{/i;
+export const KNOWN_PREFIX = /^(flag|ctf|[a-z0-9]*ctf|htb|thm|ftf|key|secret)\{/i;
+/** Known prefixes that are also ordinary words in source code (`key{1,2}`). */
+const WORD_PREFIX = /^(key|secret)\{/i;
+const CODE_KEYWORD =
+  /^(?:else|try|do|finally|return|struct|enum|union|class|interface|static|namespace)\{/;
+
+/**
+ * `prefix{...}` that reads as source code rather than a flag: a CSS rule (`nav{display:flex}`), a
+ * literal (`int{"a":1}`, `Point{1,2}`), a block (`else{f()}`). Flag formats, and prefixes written
+ * all in capitals (ENSIBS, SEKAI), are never code.
+ */
+export function looksLikeCode(value: string): boolean {
+  if (KNOWN_PREFIX.test(value) && !WORD_PREFIX.test(value)) return false;
+  const brace = value.indexOf('{');
+  if (/^[A-Z][A-Z0-9_-]+$/.test(value.slice(0, brace))) return false;
+  if (CODE_KEYWORD.test(value)) return true;
+  const body = value.slice(brace + 1, -1);
+  return (
+    /^[\w-]+:./.test(body) || // property:value
+    /[;=]|\w\([^)]*\)/.test(body) || // statements, assignments, calls
+    /^["'`]/.test(body) ||
+    /^[a-z]\w*(?:\.[a-z]\w*)+$/i.test(body) || // a member (uint64{p.count})
+    /^[a-z0-9.*]{1,12}(?:,[a-z0-9.*]{1,12})+$/i.test(body) // a list
+  );
+}
+
+/**
+ * How much a flag-shaped token found somewhere proves. The shape alone is weak: `synt{...}` is a
+ * flag still under ROT13 and random bytes give `mhx{7mNG}` now and then. Only a known flag format
+ * (or the user's own pattern) is decisive.
+ */
+export function flagConfidence(value: string): 'confirmed' | 'probable' | 'candidate' {
+  if (looksLikeCode(value)) return 'candidate';
+  if (KNOWN_PREFIX.test(value)) return 'confirmed';
+  return /[0-9_]|[a-z][A-Z]/.test(value.slice(value.indexOf('{'))) ? 'probable' : 'candidate';
+}
 
 /**
  * Characters glued in front of a "flag{" prefix ("Fflag{…}" when a random printable byte
@@ -56,20 +91,32 @@ export function gluedPrefixLength(value: string): number {
   return m ? m.index : 0;
 }
 
+/** Known-format matches kept from one text. */
+const MAX_STRONG = 500;
+
 /**
  * Which candidates deserve the highlight. Brute-force outputs contain dozens of
  * prefix{...} lookalikes, so: known prefixes (or the user's own pattern) win; otherwise
- * generic matches are kept only when there are few of them.
+ * generic matches that do not read as source code are kept only when there are few of them.
  */
 export function selectFlags(text: string, re: RegExp, custom?: string): Set<string> {
-  const all = [...new Set(findFlags(text, re, 500).map((f) => f.value))];
-  let customRe: RegExp | null = null;
+  let customRe: RegExp | null;
   try {
     customRe = custom?.trim() ? new RegExp(`^(?:${custom.trim()})$`) : null;
   } catch {
     customRe = null;
   }
-  const strong = all.filter((v) => KNOWN_PREFIX.test(v) || customRe?.test(v));
-  if (strong.length) return new Set(strong);
-  return new Set(all.length <= 3 ? all : []);
+  const strong = new Set<string>();
+  const generic = new Set<string>();
+  // Every match is looked at: a flag can sit after hundreds of CSS rules.
+  for (const { value, start } of findFlags(text, re, Infinity)) {
+    if (customRe?.test(value) || (KNOWN_PREFIX.test(value) && !looksLikeCode(value))) {
+      strong.add(value);
+      if (strong.size >= MAX_STRONG) break;
+    } else if (generic.size <= 3 && text[start - 1] !== '\\' && !looksLikeCode(value)) {
+      generic.add(value); // "\\textbf{word}" is LaTeX
+    }
+  }
+  if (strong.size) return strong;
+  return generic.size <= 3 ? generic : new Set();
 }
