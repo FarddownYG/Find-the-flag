@@ -228,7 +228,6 @@ async function analyseFlow(flow: Flow, input: KeyInput, budget: number): Promise
       level: 'warn',
       text: T('note.decryptFailed', { reason: result.reason ?? '' }),
     });
-    if (suite.aead && !suite.tls13) out.push({ type: 'note', level: 'info', text: T('note.gcm') });
   }
   out.push(...notes);
 

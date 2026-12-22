@@ -5,9 +5,12 @@
  */
 import { chacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { gcm } from '@noble/ciphers/aes.js';
+import { toolT } from '../../i18n/tool-text';
 import { createHmac } from '../crypto/_hmac';
 import type { TlsParse } from './_tls-handshake';
 import { secretByLabel, type KeylogEntry } from './_tls-keylog';
+
+const T = toolT('tls-decrypt');
 
 export interface Tls13DecryptResult {
   ok: boolean;
@@ -105,15 +108,14 @@ export async function decryptTls13(
   const suite = parse.handshake.cipherSuite;
   if (!suite?.tls13) return fail('not a TLS 1.3 session');
   const cr = parse.handshake.clientRandom;
-  if (!cr) return fail('ClientHello random not found');
+  if (!cr) return fail(T('reason.randoms'));
   const secrets = {
     chs: secretByLabel(keylog, 'CLIENT_HANDSHAKE_TRAFFIC_SECRET', cr),
     shs: secretByLabel(keylog, 'SERVER_HANDSHAKE_TRAFFIC_SECRET', cr),
     cap: secretByLabel(keylog, 'CLIENT_TRAFFIC_SECRET_0', cr),
     sap: secretByLabel(keylog, 'SERVER_TRAFFIC_SECRET_0', cr),
   };
-  if (!secrets.cap || !secrets.sap)
-    return fail('keylog TLS1.3 incomplet (application secrets missing)');
+  if (!secrets.cap || !secrets.sap) return fail(T('reason.secrets13'));
 
   const hmac = await createHmac(suite.prfHash === 'sha384' ? 'sha384' : 'sha256');
   const chacha = suite.id === 0x1303;
@@ -161,7 +163,7 @@ export async function decryptTls13(
     records.push({ dir: r.dir, contentType, plaintext: content });
     if (contentType === 23) plain[r.dir]!.push(content);
   }
-  if (records.length === 0) return fail('no TLS 1.3 record could be decrypted with this keylog');
+  if (records.length === 0) return fail(T('reason.none13'));
   return {
     ok: true,
     c2sPlain: concat(plain[0]!),

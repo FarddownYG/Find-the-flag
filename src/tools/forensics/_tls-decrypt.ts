@@ -3,6 +3,7 @@ import { chacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { TripleDes } from '../crypto/_des';
 import { cbcCrypt } from '../crypto/_modes';
 import { bytesToLong, longToBytes, modPow } from '../crypto/_bigint';
+import { toolT } from '../../i18n/tool-text';
 import type { TlsParse } from './_tls-handshake';
 import { md5, sha1, sha256, sha384 } from 'hash-wasm';
 import { deriveKeyBlock, deriveMasterSecret, tlsPrf } from './_tls-prf';
@@ -118,21 +119,23 @@ async function sessionHash(
   return hashBin(prf, data);
 }
 
+const T = toolT('tls-decrypt');
 const fail = (reason: string): TlsDecryptResult => ({ ok: false, reason });
 
 /** Checks shared by both entries: suite, cipher, randoms and version must be usable for CBC decryption. */
 function checkCommon(parse: TlsParse): TlsDecryptResult | null {
   const hs = parse.handshake;
   const suite = hs.cipherSuite;
-  if (!suite) return fail('suite inconnue');
+  if (!suite) return fail(T('reason.suite', { suite: '?' }));
   if (suite.aead) {
     if (!/^(AES_(128|256)_GCM|CHACHA20_POLY1305)$/.test(suite.enc))
-      return fail('chiffre AEAD non géré');
-    if (hs.version !== 0x0303) return fail('AEAD exige TLS 1.2');
-  } else if (!/^(AES_(128|256)|3DES_EDE)_CBC$/.test(suite.enc)) return fail('chiffre non géré');
-  if (!hs.clientRandom || !hs.serverRandom)
-    return fail('randoms client/serveur absents de la capture');
-  if (![0x0301, 0x0302, 0x0303].includes(hs.version)) return fail('version TLS non gérée');
+      return fail(T('reason.suite', { suite: suite.name }));
+    if (hs.version !== 0x0303) return fail(T('reason.suite', { suite: suite.name }));
+  } else if (!/^(AES_(128|256)|3DES_EDE)_CBC$/.test(suite.enc))
+    return fail(T('reason.suite', { suite: suite.name }));
+  if (!hs.clientRandom || !hs.serverRandom) return fail(T('reason.randoms'));
+  if (![0x0301, 0x0302, 0x0303].includes(hs.version))
+    return fail(T('reason.suite', { suite: `0x${hs.version.toString(16).padStart(4, '0')}` }));
   return null;
 }
 
@@ -148,22 +151,19 @@ export async function decryptTlsSession(
 ): Promise<TlsDecryptResult> {
   const hs = parse.handshake;
   const suite = hs.cipherSuite;
-  if (!suite) return fail('suite inconnue');
-  if (suite.kx !== 'RSA')
-    return fail(
-      `échange ${suite.kx} : la clé privée ne suffit pas (fournir un keylog SSLKEYLOGFILE)`,
-    );
+  if (!suite) return fail(T('reason.suite', { suite: '?' }));
+  if (suite.kx !== 'RSA') return fail(T('note.needKeylog', { kx: suite.kx }));
   const bad = checkCommon(parse);
   if (bad) return bad;
   const epm = hs.encryptedPreMaster;
-  if (!epm) return fail('premaster chiffré absent de la capture');
+  if (!epm) return fail(T('reason.noPremaster'));
 
   const preMaster = rsaDecryptPkcs1(epm, priv);
-  if (!preMaster) return fail('premaster illisible (mauvaise clé privée ?)');
-  if (preMaster.length !== 48) return fail('premaster longueur inattendue');
+  if (!preMaster) return fail(T('reason.badPremaster'));
+  if (preMaster.length !== 48) return fail(T('reason.badPremaster'));
 
   const masterSecret = await masterFromPreMaster(parse, preMaster);
-  if (!masterSecret) return fail('extended master secret négocié mais handshake incomplet');
+  if (!masterSecret) return fail(T('reason.noHandshake'));
   const res = await decryptWithMaster(parse, masterSecret);
   return res.ok ? { ...res, preMaster } : res;
 }
@@ -175,8 +175,7 @@ export async function decryptTlsSessionWithMaster(
 ): Promise<TlsDecryptResult> {
   const bad = checkCommon(parse);
   if (bad) return bad;
-  if (masterSecret.length !== 48)
-    return fail('master secret de longueur inattendue (48 octets attendus)');
+  if (masterSecret.length !== 48) return fail(T('reason.masterLen'));
   return decryptWithMaster(parse, masterSecret);
 }
 
@@ -248,17 +247,16 @@ async function decryptWithMaster(
         iv = body.slice(0, blockLen);
         ct = body.slice(blockLen);
       }
-      if (ct.length === 0 || ct.length % blockLen !== 0)
-        return fail('record chiffré de longueur invalide');
+      if (ct.length === 0 || ct.length % blockLen !== 0) return fail(T('reason.record'));
       const buf = cbcDecrypt(suite.enc, keys[rec.dir], iv, ct);
       if (rec.type !== 23) continue;
       const padLen = buf[buf.length - 1]!;
       const end = buf.length - (padLen + 1) - (etm ? 0 : macKeyLen);
-      if (end < 0) return fail('padding TLS invalide (clé ou suite incorrecte ?)');
+      if (end < 0) return fail(T('reason.badKey'));
       records.push({ dir: rec.dir, seq: rec.seq, plaintext: buf.slice(0, end) });
     }
   } catch (e) {
-    return fail(`déchiffrement impossible : ${e instanceof Error ? e.message : String(e)}`);
+    return fail(T('reason.error', { message: e instanceof Error ? e.message : String(e) }));
   }
   const byDir = (d: 0 | 1): Uint8Array =>
     concat(records.filter((r) => r.dir === d).map((r) => r.plaintext));
@@ -299,7 +297,7 @@ async function decryptAead(parse: TlsParse, masterSecret: Uint8Array): Promise<T
       if (!afterCcs[r.dir]) continue;
       const seq = counter[r.dir]++;
       const frag = r.fragment;
-      if (frag.length < explicit + 16) return fail('record GCM trop court');
+      if (frag.length < explicit + 16) return fail(T('reason.record'));
       const aad = new Uint8Array(13);
       const dv = new DataView(aad.buffer);
       dv.setUint32(4, seq);
@@ -313,7 +311,7 @@ async function decryptAead(parse: TlsParse, masterSecret: Uint8Array): Promise<T
       if (r.type === 23) records.push({ dir: r.dir, seq, plaintext: plain });
     }
   } catch (e) {
-    return fail(`déchiffrement GCM impossible : ${e instanceof Error ? e.message : String(e)}`);
+    return fail(T('reason.error', { message: e instanceof Error ? e.message : String(e) }));
   }
   const byDir = (d: 0 | 1): Uint8Array =>
     concat(records.filter((x) => x.dir === d).map((x) => x.plaintext));

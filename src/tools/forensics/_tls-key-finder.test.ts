@@ -74,7 +74,7 @@ describe('findRsaKey', () => {
     const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 512 });
     const other = new Uint8Array(privateKey.export({ type: 'pkcs1', format: 'der' }));
     const res = await findRsaKey(cert, { providedKeyDer: other, budgetMs: 800 });
-    expect(res.warnings.join(' ')).toContain('modulus ne correspond pas');
+    expect(res.warnings.join(' ')).toContain('its modulus is not the one of the certificate');
     expect(res.source).toBe('none');
     expect(res.key).toBeUndefined();
     expect(res.modulusVerified).toBe(false);

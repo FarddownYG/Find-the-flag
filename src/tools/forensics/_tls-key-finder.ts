@@ -1,3 +1,4 @@
+import { toolT } from '../../i18n/tool-text';
 import { gcd, modInv } from '../crypto/_bigint';
 import { factorize, fermat } from '../crypto/_rsa-factor';
 import { loadRsaPrivateKey } from './_pem';
@@ -27,6 +28,7 @@ export interface KeyFindResult {
   warnings: string[];
 }
 
+const T = toolT('tls-decrypt');
 const FERMAT_MAX_ITERATIONS = 50_000_000;
 
 /** Reconstruit la clé privée depuis les facteurs : d = e^-1 mod lcm(p-1, q-1). */
@@ -55,7 +57,7 @@ export async function findRsaKey(
     try {
       const k = loadRsaPrivateKey(opts.providedKeyDer);
       if (k.n === cert.n) {
-        steps.push('Clé fournie : modulus identique au certificat ✓');
+        steps.push(T('key.same'));
         return {
           ...base,
           source: 'provided',
@@ -63,12 +65,12 @@ export async function findRsaKey(
           modulusVerified: true,
         };
       }
-      warnings.push('Clé fournie ignorée : son modulus ne correspond pas au certificat du pcap');
-      steps.push('Clé fournie : modulus différent du certificat → ignorée');
+      warnings.push(T('key.other'));
+      steps.push(T('key.other'));
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      warnings.push(`Clé fournie illisible : ${msg}`);
-      steps.push('Clé fournie : lecture impossible → ignorée');
+      warnings.push(T('key.unreadable', { message: msg }));
+      steps.push(T('key.unreadable', { message: msg }));
     }
   }
 
@@ -76,7 +78,7 @@ export async function findRsaKey(
   const entry = matchLibrary(cert.n);
   if (entry) {
     const k = loadRsaPrivateKey(entry.der);
-    steps.push(`Trouvée dans la bibliothèque de clés de test : ${entry.label}`);
+    steps.push(T('key.library', { label: entry.label }));
     return {
       ...base,
       source: 'library',
@@ -93,14 +95,12 @@ export async function findRsaKey(
     const p = f;
     const q = cert.n / f;
     const key = reconstructFromPQ(cert.n, cert.e, p, q);
-    steps.push(
-      `Fermat : facteurs trouvés p = ${p.toString(10)} et q = ${q.toString(10)} (p·q = n ✓), d reconstruit`,
-    );
+    steps.push(T('key.factored', { methods: 'Fermat', p: p.toString(10), q: q.toString(10) }));
     return {
       ...base,
       source: 'cracked',
       key,
-      weakness: 'Primes proches — factorisé par la méthode de Fermat',
+      weakness: T('key.weakClose'),
       modulusVerified: key.n === cert.n,
     };
   }
@@ -114,15 +114,13 @@ export async function findRsaKey(
       fact.primes.get(q) === 1
     ) {
       const key = reconstructFromPQ(cert.n, cert.e, p, q);
-      const methods = fact.methods.length ? fact.methods.join(' / ') : 'inconnue';
-      steps.push(
-        `Factorisation (${methods}) : p = ${p.toString(10)} et q = ${q.toString(10)}, d reconstruit`,
-      );
+      const methods = fact.methods.length ? fact.methods.join(' / ') : '?';
+      steps.push(T('key.factored', { methods, p: p.toString(10), q: q.toString(10) }));
       return {
         ...base,
         source: 'cracked',
         key,
-        weakness: `Facteurs faibles — ${methods}`,
+        weakness: T('key.weakFactors', { methods }),
         modulusVerified: key.n === cert.n,
       };
     }
@@ -130,10 +128,10 @@ export async function findRsaKey(
 
   // 4. Échec
   steps.push(
-    'Bibliothèque : aucune correspondance',
-    'Fermat / facteurs faibles : échec dans le budget',
-    `${cert.bits} bits : factorisation générique hors du navigateur (nécessite GNFS).`,
-    '→ Essayez factordb (commande ci-dessous) ou fournissez la clé privée / les facteurs p,q.',
+    T('key.noLibrary'),
+    T('key.noWeak'),
+    T('key.noGeneric', { bits: cert.bits }),
+    T('key.next'),
   );
   return { ...base, source: 'none', modulusVerified: false };
 }

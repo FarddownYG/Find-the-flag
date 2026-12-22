@@ -31,6 +31,6 @@ describe('TLS 1.3 keylog decryption', () => {
     const partial = parseKeylog(TLS13_KEYLOG).filter((e) => !e.label.includes('_TRAFFIC_SECRET_0'));
     const res = await decryptTls13(fixtureParse(), partial);
     expect(res.ok).toBe(false);
-    expect(res.reason).toContain('incomplet');
+    expect(res.reason).toContain('no application traffic secrets');
   });
 });
