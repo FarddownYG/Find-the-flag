@@ -144,3 +144,31 @@ describe('intent searches from CTF writeups', () => {
     expect(ids("lire l'EXIF", 3)).toContain('metadata');
   });
 });
+
+describe('misspelt words', () => {
+  it.each([
+    ['bas64', 'base64'],
+    ['morce', 'morse'],
+    ['spectrogramme', 'spectrogram'],
+    ['vigenrèe', 'vigenere'],
+    ['wireshrak', 'pcap'],
+  ])('%s still finds %s', (query, id) => {
+    expect(ids(query, 5)).toContain(id);
+  });
+
+  it('a number is not a typo, and a word close to nothing finds nothing', () => {
+    expect(ids('base6')).toEqual([]);
+    expect(ids('sha999')).toEqual([]);
+    expect(ids('zzzzqqq')).toEqual([]);
+  });
+
+  it('a word that matches is never corrected', () => {
+    expect(ids('hill')).toEqual(TOOLS.filter((t) => matchScore(t, 'hill') > 0).map((t) => t.id));
+  });
+
+  it('everyday French words find their group', () => {
+    expect(ids('image cachée')).toContain('lsb');
+    expect(ids('heure')).toContain('timestamp');
+    expect(ids('franc-maçon')).toContain('symbol-ciphers');
+  });
+});

@@ -1,7 +1,7 @@
 import { TOOLS } from '../core/registry';
 import type { AnyTool } from '../core/types';
 import { toolDescription, toolName } from '../i18n/tool-text';
-import { placeOf } from './taxonomy';
+import { placeOf, SECTIONS } from './taxonomy';
 
 /**
  * Sidebar search. Words are compared lowercase, without the accents of Latin letters ("décimal"
@@ -84,15 +84,76 @@ function parseQuery(q: string): { words: string[]; sentence: boolean } {
     : { words, sentence: false };
 }
 
+/** Single letters changed, added, dropped or swapped between two words, counted up to `max` + 1. */
+function typos(a: string, b: string, max: number): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let before: number[] = [];
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const same = a[i - 1] === b[j - 1] ? 0 : 1;
+      let d = Math.min(row[j]! + 1, next[j - 1]! + 1, row[j - 1]! + same);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        d = Math.min(d, before[j - 2]! + 1);
+      }
+      next.push(d);
+    }
+    before = row;
+    row = next;
+  }
+  return Math.min(row[b.length]!, max + 1);
+}
+
+const digits = (s: string): string => s.replace(/\D+/g, '');
+
+/** The words of tool names, aliases and everyday keys closest to a misspelt one ("morce" → "morse"). */
+function corrections(word: string, tools: readonly AnyTool[]): string[] {
+  if (word.length < 4) return [];
+  let best: string[] = [];
+  let distance = word.length >= 9 ? 3 : 2; // one typo, two in a long word
+  const sources = [
+    ...tools.flatMap((t) => [t.name, toolName(t), ...(t.tags ?? [])]),
+    ...SECTIONS.flatMap((s) => [...s.keys, ...s.groups.flatMap((g) => g.keys)]),
+  ];
+  for (const candidate of new Set(
+    sources.flatMap((s) => normalize(s).split(/[^\p{L}\p{M}\p{N}]+/u)),
+  )) {
+    // A number is never a typo: "base6" is not base36, "md6" is not md5.
+    if (candidate.length < 4 || digits(candidate) !== digits(word)) continue;
+    const d = typos(word, candidate, distance - 1);
+    if (d < distance) [best, distance] = [[candidate], d];
+    else if (d === distance && best.length) best.push(candidate);
+  }
+  return best;
+}
+
 /**
  * The tools matching every word of the query, best first (all of them for an empty query). In a
  * sentence ("lire une capture pcap"), a word no tool knows ("lire") is left out rather than
  * emptying the list, as long as another word matches; a list of keywords must match them all.
+ * When nothing matches, the words no tool knows are read as typos of the closest word that is.
  */
 export function search(q: string, tools: readonly AnyTool[] = TOOLS): AnyTool[] {
-  const { words: all, sentence } = parseQuery(q);
-  if (!all.length) return [...tools];
-  const table = tools.map((t) => all.map((w) => matchScore(t, w)));
+  const { words, sentence } = parseQuery(q);
+  if (!words.length) return [...tools];
+  const found = matchAll(
+    words.map((w) => [w]),
+    sentence,
+    tools,
+  );
+  if (found.length) return found;
+  const fixed = words.map((w) =>
+    tools.some((t) => matchScore(t, w) > 0) ? [w] : corrections(w, tools),
+  );
+  return matchAll(fixed, sentence, tools);
+}
+
+/** `all`: for each word of the query, the spellings that count as it. */
+function matchAll(all: string[][], sentence: boolean, tools: readonly AnyTool[]): AnyTool[] {
+  const table = tools.map((t) =>
+    all.map((words) => Math.max(0, ...words.map((w) => matchScore(t, w)))),
+  );
   const known = all.map((_, j) => table.some((row) => row[j]! > 0));
   const keep = sentence && known.some(Boolean) ? known : all.map(() => true);
   return tools

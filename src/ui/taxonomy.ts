@@ -96,7 +96,7 @@ export const SECTIONS: TaxSection[] = [
       {
         id: 'numbers',
         name: 'Numbers, dates and text',
-        keys: ['nombre', 'number', 'date', 'calcul', 'calculator', 'calculatrice'],
+        keys: ['nombre', 'number', 'date', 'heure', 'time', 'calcul', 'calculator', 'calculatrice'],
         tools: ['prog-calc', 'timestamp', 'text-transform'],
       },
     ],
@@ -128,7 +128,7 @@ export const SECTIONS: TaxSection[] = [
       {
         id: 'symbols',
         name: 'Symbols and repeated words',
-        keys: ['symbole', 'symbol', 'dessin', 'pictogramme'],
+        keys: ['symbole', 'symbol', 'franc-macon', 'freemason', 'dessin', 'pictogramme'],
         tools: ['symbol-ciphers', 'symbol-words'],
       },
     ],
@@ -229,7 +229,7 @@ export const SECTIONS: TaxSection[] = [
       {
         id: 'extract',
         name: 'Extract a hidden message',
-        keys: ['lsb', 'extraire', 'extract', 'cache', 'hidden', 'message'],
+        keys: ['lsb', 'extraire', 'extract', 'cache', 'cachee', 'hidden', 'message'],
         tools: ['lsb', 'steganalysis', 'pvd', 'emd', 'pit'],
       },
       {
@@ -250,7 +250,7 @@ export const SECTIONS: TaxSection[] = [
     id: 'text',
     name: 'Hidden in a text',
     blurb: 'Invisible characters, lookalikes, spaces, padding.',
-    keys: ['texte', 'text', 'invisible', 'cache', 'hidden', 'stego'],
+    keys: ['texte', 'text', 'invisible', 'cache', 'cachee', 'hidden', 'stego'],
     groups: [
       {
         id: 'all',
@@ -276,7 +276,7 @@ export const SECTIONS: TaxSection[] = [
       {
         id: 'hidden',
         name: 'Hidden in a recording',
-        keys: ['cache', 'hidden', 'spectre', 'spectrum'],
+        keys: ['cache', 'cachee', 'hidden', 'spectre', 'spectrum'],
         tools: ['spectrogram', 'audio-stego', 'audio-lab'],
       },
       {
