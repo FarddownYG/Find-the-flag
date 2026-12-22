@@ -146,3 +146,30 @@ test.describe('on a phone', () => {
     expect(cut).toBeLessThanOrEqual(0);
   });
 });
+
+test('an option hint opens from the keyboard and closes with Escape', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('./#/tool/request-forge');
+  const hint = page.locator('.opt-hint').first();
+  const tip = page.locator('.opt-tip').first();
+  await expect(tip).toBeHidden();
+  await hint.focus();
+  await page.keyboard.press('Enter');
+  await expect(tip).toBeVisible();
+  await expect(tip).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Escape');
+  await expect(tip).toBeHidden();
+  await hint.click();
+  await expect(tip).toBeVisible();
+  await hint.click();
+  await expect(tip).toBeHidden();
+});
+
+test('typing then leaving the page at once does not disturb the next tool', async ({ page }) => {
+  await page.goto('./#/tool/base64');
+  await page.locator('.input-text').fill('Zmxhz');
+  await page.evaluate(() => (location.hash = '#/tool/rsa'));
+  await page.locator('.examples button').first().click();
+  await expect(page.locator('.pane-out .out-stack')).not.toBeEmpty();
+  await expect(page.locator('.pane-out .out-stack .analysing')).toHaveCount(0, { timeout: 15_000 });
+});

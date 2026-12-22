@@ -522,9 +522,28 @@ input.num {
   height: 16px;
   border-radius: 50%;
   border: 1px solid var(--line-strong);
+  background: none;
+  padding: 0;
   color: var(--mute);
   font-size: 10px;
   cursor: help;
+}
+.opt-help {
+  display: inline-flex;
+  flex: none;
+}
+.opt-tip {
+  position: absolute;
+  inset: auto;
+  margin: 0;
+  max-width: min(36ch, calc(100vw - 16px));
+  padding: 8px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
 }
 
 .panes {

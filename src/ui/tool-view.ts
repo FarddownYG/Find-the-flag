@@ -7,6 +7,7 @@ import {
   optionHint,
   optionLabel,
   optionPlaceholder,
+  signatureName,
   toolDescription,
   toolName,
   toolPlaceholder,
@@ -583,7 +584,23 @@ export function renderTool(
 
   function hint(key: string, spec: OptionSpec) {
     const text = optionHint(tool, key, spec);
-    return text ? h('span', { class: 'opt-hint', title: text, 'aria-label': text }, '?') : null;
+    if (!text) return null;
+    // A popover rather than a title alone: a tooltip never shows on touch or from the keyboard.
+    const button = h(
+      'button',
+      { type: 'button', class: 'opt-hint', title: text, 'aria-label': text },
+      '?',
+    );
+    const tip = h('span', { class: 'opt-tip', popover: 'auto' }, text);
+    tip.addEventListener('toggle', () => {
+      const at = button.getBoundingClientRect();
+      const left = Math.min(at.left, document.documentElement.clientWidth - tip.offsetWidth - 8);
+      tip.style.left = `${Math.max(8, left) + window.scrollX}px`;
+      tip.style.top = `${at.bottom + 6 + window.scrollY}px`;
+    });
+    // The browser links the two: it opens, closes on a click elsewhere or Escape, and toggles.
+    button.popoverTargetElement = tip;
+    return h('span', { class: 'opt-help' }, button, tip);
   }
 
   // ---------- symbol keyboard ----------
@@ -841,7 +858,7 @@ export function renderTool(
     const head = h('code', { class: 'file-head' });
     const showHead = (bytes: Uint8Array) => {
       const kind = identify(bytes)[0];
-      info.textContent = `${formatSize(file.size)}${kind ? ` · ${kind.name}` : ''}`;
+      info.textContent = `${formatSize(file.size)}${kind ? ` · ${signatureName(kind)}` : ''}`;
       head.textContent = toHex(bytes.subarray(0, 12), ' ');
       return kind;
     };
@@ -965,7 +982,9 @@ export function renderTool(
   }
 
   let runCount = 0;
+  let gone = false;
   async function run() {
+    if (gone) return; // a delayed run, or a file that finished loading after the page was left
     const runId = ++runCount;
     let raw: RawInput | null;
     try {
@@ -990,6 +1009,9 @@ export function renderTool(
             ? audioFile(raw.file ?? new Blob([(raw.bytes ?? raw.text ?? '') as BlobPart]), raw.name)
             : await prepareInput(tool.input, raw);
         prepared = { key, value };
+        // Replaced by a newer run, or the page was left, while the input was being read: starting
+        // now would cancel the run that took over (all tool pages share one runner).
+        if (runId !== runCount) return;
       }
       const t0 = performance.now();
       const result = await runner.run(tool.id, prepared.value, { ...state.values });
@@ -1096,6 +1118,11 @@ export function renderTool(
   }
 
   return () => {
+    gone = true;
+    runCount++;
+    runner.cancel();
+    clearTimeout(busyTimer);
+    root.classList.remove('is-busy');
     offFlags();
     setProgressSink(null);
     root.removeEventListener('dragover', onDragOver);
