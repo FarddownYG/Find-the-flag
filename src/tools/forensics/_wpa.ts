@@ -65,6 +65,8 @@ function essidOf(b: Uint8Array, h: Wlan): { bssid: string; essid: string } | nul
   if (h.sub === 8 || h.sub === 5)
     p += 12; // fixed params before tagged list
   else if (h.sub === 0) p += 4;
+  else if (h.sub === 2)
+    p += 10; // reassociation request: + current AP address
   else if (h.sub !== 4) return null;
   while (p + 2 <= b.length) {
     const id = b[p]!;
@@ -109,6 +111,7 @@ function eapol(raw: RawPacket, b: Uint8Array, body: number, ap: string, sta: str
   if (b[k] !== 2 && b[k] !== 254) return null; // descriptor type RSN (2) or WPA (254)
   const keyInfo = u16be(b, k + 1);
   const keyVer = keyInfo & 7;
+  if (!(keyInfo & 8)) return null; // group-key handshake: no passphrase material in it
   // The frame carries a single Key Nonce (k+13..k+45): the ANonce in message 1/3, the SNonce in 2/4.
   const nonce = b.slice(k + 13, k + 45);
   const mic = b.slice(k + 77, k + 93);
@@ -122,7 +125,8 @@ function eapol(raw: RawPacket, b: Uint8Array, body: number, ap: string, sta: str
   let msg: number;
   if (ack && !micSet) msg = 1;
   else if (ack && micSet && install) msg = 3;
-  else if (!ack && micSet) msg = secure ? 4 : 2;
+  // Message 4 has the Secure bit (WPA2) or no nonce (WPA1 leaves the bit out).
+  else if (!ack && micSet) msg = secure || !nonZero(nonce) ? 4 : 2;
   else msg = 0;
   const fromAp = msg === 1 || msg === 3;
   const anonce = fromAp ? nonce : ZERO(32);
@@ -242,6 +246,47 @@ export function extractWpa(bytes: Uint8Array): WpaResult {
   return assemble(essids, eapols);
 }
 
+/**
+ * The ANonces that can go with a station message (2, or a 4 that repeats its SNonce). A capture often
+ * holds several handshakes of the same station, each with its own ANonce, and a line that mixes two
+ * of them can never be cracked: match on the replay counter first, nearest packet first, and say so
+ * in the message-pair byte (bit 7) when only the order in the capture links them.
+ * When messages 1 and 3 both fit but disagree (one belongs to a handshake that was cut), both are
+ * kept. Pair values are hashcat's: 0 = M1+M2, 1 = M1+M4, 2 = M2+M3, 5 = M3+M4.
+ */
+function anoncesFor(m: Eapol, list: Eapol[]): { from: Eapol; flag: number }[] {
+  const near = (msg: number, replay: bigint | null): Eapol | null => {
+    // Message 1 comes before the answer; message 3 comes after message 2 and before message 4.
+    const after = msg === 3 && m.msg === 2;
+    const fit = list.filter(
+      (e) =>
+        e.msg === msg &&
+        nonZero(e.anonce) &&
+        (after ? e.no > m.no : e.no < m.no) &&
+        (replay === null || e.replay === replay),
+    );
+    return (after ? fit[0] : fit[fit.length - 1]) ?? null;
+  };
+  const tries: [msg: number, replay: bigint, flag: number][] =
+    m.msg === 2
+      ? [
+          [1, m.replay, 0],
+          [3, m.replay + 1n, 2],
+        ]
+      : [
+          [3, m.replay, 5],
+          [1, m.replay - 1n, 1],
+        ];
+  const out: { from: Eapol; flag: number }[] = [];
+  const add = (from: Eapol | null, flag: number) => {
+    if (from && !out.some((x) => toHex(x.from.anonce) === toHex(from.anonce)))
+      out.push({ from, flag });
+  };
+  for (const [msg, replay, flag] of tries) add(near(msg, replay), flag);
+  if (!out.length) for (const [msg, , flag] of tries) add(near(msg, null), flag | 0x80);
+  return out;
+}
+
 /** Pair the handshake messages and build the hc22000 lines. */
 function assemble(essids: Map<string, string>, eapols: Eapol[]): WpaResult {
   const byPair = new Map<string, Eapol[]>();
@@ -263,8 +308,9 @@ function assemble(essids: Map<string, string>, eapols: Eapol[]): WpaResult {
     const staHex = sta.replace(/:/g, '');
     // PMKID (message 1): needs no second frame.
     for (const e of list) {
-      if (!e.pmkid) continue;
-      const line = `WPA*01*${toHex(e.pmkid)}*${apHex}*${staHex}*${essidHex}***`;
+      if (!e.pmkid || e.keyVer === 0) continue;
+      // Key version 3 (PSK-SHA256): the PMKID is an HMAC-SHA256, which hashcat learns from bit 1.
+      const line = `WPA*01*${toHex(e.pmkid)}*${apHex}*${staHex}*${essidHex}***${e.keyVer === 3 ? '03' : ''}`;
       if (!seenLine.has(line)) {
         seenLine.add(line);
         lines.push({ line, kind: 'PMKID', bssid: ap, station: sta, essid, pair: '' });
@@ -273,25 +319,32 @@ function assemble(essids: Map<string, string>, eapols: Eapol[]): WpaResult {
     if (!essidHex) {
       problems.push({ essid: ap, bssid: ap, text: 'noEssid' });
     }
-    // EAPOL: an ANonce (message 1 or 3) and a frame that carries a MIC (message 2, 3 or 4).
-    const anonceMsg =
-      list.find((e) => e.msg === 1 && nonZero(e.anonce)) ??
-      list.find((e) => e.msg === 3 && nonZero(e.anonce));
-    const micMsgs = list.filter((e) => (e.msg === 2 || e.msg === 4) && nonZero(e.mic));
-    if (anonceMsg) {
-      for (const m of micMsgs) {
-        const pair = `M${anonceMsg.msg}M${m.msg}`;
-        const flag = anonceMsg.msg === 1 && m.msg === 2 ? '00' : '02';
-        const line = `WPA*02*${toHex(m.mic)}*${apHex}*${staHex}*${essidHex}*${toHex(anonceMsg.anonce)}*${toHex(m.eapolFrame)}*${flag}`;
+    // Key version 0 leaves the method to the AKM (WPA3-SAE, OWE...): no passphrase hash there.
+    if (list.every((e) => e.keyVer === 0)) {
+      problems.push({ essid, bssid: ap, text: 'notPsk' });
+      continue;
+    }
+    // EAPOL: an ANonce (message 1 or 3) and a station frame with a MIC and its SNonce. Message 4
+    // usually comes with a zero nonce: without the SNonce nothing can be computed from it.
+    const micMsgs = list.filter(
+      (e) => (e.msg === 2 || e.msg === 4) && e.keyVer !== 0 && nonZero(e.mic) && nonZero(e.snonce),
+    );
+    let paired = false;
+    for (const m of micMsgs) {
+      for (const a of anoncesFor(m, list)) {
+        paired = true;
+        const pair = `M${a.from.msg}M${m.msg}`;
+        const flag = a.flag.toString(16).padStart(2, '0');
+        const line = `WPA*02*${toHex(m.mic)}*${apHex}*${staHex}*${essidHex}*${toHex(a.from.anonce)}*${toHex(m.eapolFrame)}*${flag}`;
         if (!seenLine.has(line)) {
           seenLine.add(line);
           lines.push({ line, kind: 'EAPOL', bssid: ap, station: sta, essid, pair });
         }
       }
-      if (!micMsgs.length) problems.push({ essid, bssid: ap, text: 'noMic' });
-    } else if (!list.some((e) => e.pmkid)) {
-      problems.push({ essid, bssid: ap, text: 'noAnonce' });
     }
+    if (paired) continue;
+    if (!micMsgs.length) problems.push({ essid, bssid: ap, text: 'noMic' });
+    else if (!list.some((e) => e.pmkid)) problems.push({ essid, bssid: ap, text: 'noAnonce' });
   }
   const networks = [...essids].map(([bssid, e]) => ({ bssid, essid: essidText(e) }));
   return { networks, messages, lines, problems, notWlan: false };

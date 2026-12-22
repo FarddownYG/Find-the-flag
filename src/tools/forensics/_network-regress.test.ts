@@ -1,3 +1,4 @@
+import { createHash, createHmac, pbkdf2Sync } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { resultToText } from '../../core/result-text';
 import { asRep, asReq, buildKerberosPcap, tgsRep } from './_krb5-fixtures';
@@ -5,6 +6,7 @@ import { extractKerberos } from './_krb5';
 import { extractNtlm } from './_ntlm';
 import { analyze } from './_pcap-analyze';
 import { findFlagHits } from './_pcap-extract';
+import { extractWpa } from './_wpa';
 import kerberosTool from './kerberos-extract';
 
 // Regressions found by running the network tools against tools FTF did not write (scapy, impacket,
@@ -239,5 +241,92 @@ describe('HTTP in a capture', () => {
       [0, ascii('GET / HTTP/1.1\r\nAuthorization: Basic YWRtaW46cMOkc3N3b3Jk\r\n\r\n')],
     ]);
     expect(analyze(cap).credentials()[0]).toMatchObject({ user: 'admin', secret: 'pässword' });
+  });
+});
+
+describe('WPA handshakes', () => {
+  // IEEE 802.11 key derivation done here with node:crypto; a line is right when the passphrase
+  // gives back its MIC.
+  const [AP, STA] = [hex('0200000000a1'), hex('0200000000b2')];
+  const SSID = 'ftflab';
+  const nonce = (s: string) => new Uint8Array(createHash('sha256').update(s).digest());
+
+  function mic(anonce: Uint8Array, snonce: Uint8Array, frame: Uint8Array): Uint8Array {
+    const pmk = pbkdf2Sync('ftfwifi1', SSID, 4096, 32, 'sha1');
+    const sort = (a: Uint8Array, b: Uint8Array) =>
+      Buffer.compare(a, b) < 0 ? cat(a, b) : cat(b, a);
+    const ptk = createHmac('sha1', pmk)
+      .update(cat(ascii('Pairwise key expansion\0'), sort(AP, STA), sort(anonce, snonce), [0]))
+      .digest();
+    return new Uint8Array(
+      createHmac('sha1', ptk.subarray(0, 16)).update(frame).digest().subarray(0, 16),
+    );
+  }
+  function eapol(info: number, n: Uint8Array, replay: number, key?: [Uint8Array, Uint8Array]) {
+    const zeros = new Uint8Array(48);
+    const body = cat([2], be16(info), be16(16), [0, 0, 0, 0], be32(replay), n, zeros, [0, 0]);
+    const f = cat([2, 3], be16(body.length), body);
+    if (key) f.set(mic(key[0], key[1], f), 81);
+    return f;
+  }
+  const frame = (fromAp: boolean, f: Uint8Array): Uint8Array =>
+    cat(
+      [0x08, fromAp ? 2 : 1, 0, 0],
+      ...(fromAp ? [STA, AP, AP] : [AP, STA, AP]),
+      [0, 0],
+      hex('aaaa03000000888e'),
+      f,
+    );
+  const beacon = cat(
+    [0x80, 0, 0, 0],
+    hex('ffffffffffff'),
+    AP,
+    AP,
+    new Uint8Array(14),
+    [0, SSID.length],
+    ascii(SSID),
+  );
+  const ZERO = new Uint8Array(32);
+  /** Messages 1 to 4 of one handshake, replay counters r, r, r+1, r+1. */
+  const shake = (a: string, s: string, r: number): Uint8Array[] => {
+    const [an, sn] = [nonce(a), nonce(s)];
+    return [
+      frame(true, eapol(0x8a, an, r)),
+      frame(false, eapol(0x10a, sn, r, [an, sn])),
+      frame(true, eapol(0x3ca, an, r + 1, [an, sn])),
+      frame(false, eapol(0x30a, ZERO, r + 1, [an, sn])),
+    ];
+  };
+  /** [message pair, does the passphrase give the MIC?] of each hc22000 line. */
+  const check = (frames: Uint8Array[]) =>
+    extractWpa(pcap(105, [beacon, ...frames])).lines.map(({ line }) => {
+      const f = line.split('*');
+      const e = hex(f[7]!);
+      return [f[8], Buffer.from(mic(hex(f[6]!), e.subarray(17, 49), e)).toString('hex') === f[2]];
+    });
+
+  it('gives one crackable line, not a message 4 without its SNonce', () => {
+    expect(check(shake('a1', 's1', 1))).toEqual([['00', true]]);
+  });
+
+  it('never mixes the ANonce of two handshakes of the same station', () => {
+    const both = [...shake('a1', 's1', 1), ...shake('a2', 's2', 1)];
+    expect(check(both)).toEqual([
+      ['00', true],
+      ['00', true],
+    ]);
+    // A lone message 1, then a full handshake.
+    expect(check([shake('a1', 's1', 1)[0]!, ...shake('a2', 's2', 5)])).toEqual([['00', true]]);
+  });
+
+  it('uses message 3 when message 1 was missed (pair 02)', () => {
+    expect(check(shake('a1', 's1', 1).slice(1))).toEqual([['02', true]]);
+  });
+
+  it('says that a WPA3 handshake holds no passphrase hash', () => {
+    const an = nonce('a');
+    const r = extractWpa(pcap(105, [beacon, frame(true, eapol(0x88, an, 1))]));
+    expect(r.lines).toEqual([]);
+    expect(r.problems.map((p) => p.text)).toEqual(['notPsk']);
   });
 });
