@@ -34,6 +34,7 @@
   "core.wav.dataBeforeFmt": "Chunk WAV « data » placé avant le chunk « fmt ».",
   "core.wav.layout": "Structure WAV non prise en charge ({bits} bits, {channels} canaux).",
   "core.wav.noData": "Le fichier WAV n’a pas de chunk « data ».",
+  "core.wordlist.badGzip": "La wordlist {name} est un fichier gzip abîmé ou incomplet : décompresse-la d'abord, ou télécharge-la à nouveau.",
   "lib.base64.badChar": "Pas du base64 : « {char} » à la position {position}.",
   "lib.hex.badChar": "Pas de l’hex : caractère inattendu « {char} ».",
   "lib.hex.odd_one": "Nombre impair de chiffres hex ({count}).",

@@ -34,6 +34,7 @@
   "core.wav.dataBeforeFmt": "WAV का \"data\" चंक \"fmt \" चंक से पहले है।",
   "core.wav.layout": "यह WAV संरचना समर्थित नहीं है ({bits} बिट, {channels} चैनल)।",
   "core.wav.noData": "WAV फ़ाइल में \"data\" चंक नहीं है।",
+  "core.wordlist.badGzip": "wordlist {name} एक खराब या अधूरी gzip फ़ाइल है: पहले इसे अनकंप्रेस करें, या दोबारा डाउनलोड करें।",
   "lib.base64.badChar": "यह base64 नहीं है: स्थान {position} पर \"{char}\"।",
   "lib.hex.badChar": "यह hex नहीं है: अनपेक्षित अक्षर \"{char}\"।",
   "lib.hex.odd_one": "hex अंकों की संख्या विषम है ({count})।",

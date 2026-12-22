@@ -23,6 +23,15 @@ describe('hash-crack', () => {
     expect(resultToText(out)).toContain('password');
   });
 
+  it('cracks an accented password from a Latin-1 list, hashed either way', async () => {
+    const blob = new Blob([Uint8Array.of(0x78, 0x0a, 0x5a, 0x71, 0x39, 0xe9, 0x0a)]); // "x\nZq9é\n"
+    const list = { blob, name: 'w.txt', size: blob.size, gz: false };
+    // Python: hashlib.md5('Zq9é'.encode('utf-8')) and hashlib.md5('Zq9é'.encode('latin-1'))
+    for (const h of ['3bb02c4255f9f166ca45a8c86a73a3d8', '3d9f4abad626b878a187db15fdbd83cf']) {
+      expect(resultToText(await run(h, { wordlist: list }))).toContain('Password: Zq9é');
+    }
+  });
+
   it('cracks MD5, SHA-1 and SHA-256 from a supplied wordlist', async () => {
     const mk = async (f: Awaited<ReturnType<typeof createMD5>>, s: string) => {
       f.init();

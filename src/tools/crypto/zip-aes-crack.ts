@@ -144,10 +144,10 @@ export default defineTool({
     if (crack) {
       const sha1 = createSHA1();
       const targets = entries.map((e) => ({ e, pw: null as string | null }));
-      const matches = async (e: (typeof entries)[number], pw: string): Promise<boolean> => {
+      const matches = async (e: (typeof entries)[number], pw: Uint8Array): Promise<boolean> => {
         const { key } = STRENGTH[e.strength]!;
         const dk = await pbkdf2({
-          password: utf8Encode(pw),
+          password: pw,
           salt: e.salt,
           iterations: KDF_ITERATIONS,
           hashLength: 2 * key + 2,
@@ -162,10 +162,11 @@ export default defineTool({
         const mac = hmac.digest('binary').subarray(0, 10);
         return bytesEqualAt(mac, e.authCode, 0);
       };
-      const test = async (pw: string): Promise<boolean> => {
+      const test = async (pw: string, raw?: Uint8Array): Promise<boolean> => {
+        const bytes = raw ?? utf8Encode(pw);
         let all = true;
         for (const tgt of targets) {
-          if (tgt.pw === null && (await matches(tgt.e, pw))) tgt.pw = pw;
+          if (tgt.pw === null && (await matches(tgt.e, bytes))) tgt.pw = pw;
           if (tgt.pw === null) all = false;
         }
         return all;

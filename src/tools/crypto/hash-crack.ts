@@ -87,7 +87,7 @@ const utf16le = (s: string): Uint8Array => {
 };
 
 /** A reusable hasher for one algorithm (created once, then synchronous per candidate). */
-async function hasherFor(algo: Algo): Promise<(pw: string) => string> {
+async function hasherFor(algo: Algo): Promise<(pw: string, raw?: Uint8Array) => string> {
   const make: Record<Algo, () => Promise<IHasher>> = {
     md5: createMD5,
     sha1: createSHA1,
@@ -96,10 +96,9 @@ async function hasherFor(algo: Algo): Promise<(pw: string) => string> {
     ntlm: createMD4,
   };
   const h = await make[algo]();
-  const bytesOf = algo === 'ntlm' ? utf16le : utf8Encode;
-  return (pw: string) => {
+  return (pw, raw) => {
     h.init();
-    h.update(bytesOf(pw));
+    h.update(algo === 'ntlm' ? utf16le(pw) : (raw ?? utf8Encode(pw)));
     return h.digest('hex');
   };
 }
@@ -215,7 +214,7 @@ export default defineTool({
     if (crack) {
       // Build one hasher per algorithm actually needed, reused across all candidates.
       const needed = [...new Set(known.flatMap((r) => r.algos))];
-      const hashers = new Map<Algo, (pw: string) => string>();
+      const hashers = new Map<Algo, (pw: string, raw?: Uint8Array) => string>();
       for (const a of needed) hashers.set(a, await hasherFor(a));
 
       // Targets still to find, grouped so one pass over the wordlist cracks them all.
@@ -230,12 +229,12 @@ export default defineTool({
             })
         : undefined;
 
-      const test = (pw: string): boolean => {
+      const test = (pw: string, raw?: Uint8Array): boolean => {
         let all = true;
         for (const tgt of targets) {
           if (tgt.found !== null) continue;
           for (const a of tgt.algos) {
-            if (hashers.get(a)!(pw) === tgt.hash) {
+            if (hashers.get(a)!(pw, raw) === tgt.hash) {
               tgt.found = pw;
               break;
             }

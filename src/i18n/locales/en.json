@@ -34,6 +34,7 @@
   "core.wav.dataBeforeFmt": "WAV \"data\" chunk before \"fmt \" chunk.",
   "core.wav.layout": "Unsupported WAV layout ({bits} bits, {channels} channels).",
   "core.wav.noData": "WAV file has no \"data\" chunk.",
+  "core.wordlist.badGzip": "The wordlist {name} is a damaged or incomplete gzip file: decompress it first, or download it again.",
   "lib.base64.badChar": "Not base64: \"{char}\" at position {position}.",
   "lib.hex.badChar": "Not hex: unexpected character \"{char}\".",
   "lib.hex.odd_one": "Odd number of hex digits ({count}).",

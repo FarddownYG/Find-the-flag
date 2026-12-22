@@ -34,6 +34,7 @@
   "core.wav.dataBeforeFmt": "Чанк WAV «data» стоит перед чанком «fmt ».",
   "core.wav.layout": "Неподдерживаемая структура WAV ({bits} бит, каналов: {channels}).",
   "core.wav.noData": "В файле WAV нет чанка «data».",
+  "core.wordlist.badGzip": "Wordlist {name} — повреждённый или неполный файл gzip: сначала распакуйте его или скачайте заново.",
   "lib.base64.badChar": "Это не base64: «{char}» в позиции {position}.",
   "lib.hex.badChar": "Это не hex: неожиданный символ «{char}».",
   "lib.hex.odd_few": "Нечётное количество hex-цифр ({count}).",

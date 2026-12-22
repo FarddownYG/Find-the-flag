@@ -34,6 +34,7 @@
   "core.wav.dataBeforeFmt": "WAV 的“data”块位于“fmt ”块之前。",
   "core.wav.layout": "不支持的 WAV 结构（{bits} 位，{channels} 个声道）。",
   "core.wav.noData": "WAV 文件没有“data”块。",
+  "core.wordlist.badGzip": "wordlist {name} 是损坏或不完整的 gzip 文件：请先解压，或重新下载。",
   "lib.base64.badChar": "不是 base64：第 {position} 位是“{char}”。",
   "lib.hex.badChar": "不是 hex：出现意外字符“{char}”。",
   "lib.hex.odd_other": "hex 位数为奇数（{count}）。",

@@ -165,10 +165,10 @@ export default defineTool({
         const c = await initCrypt3();
         // One pass over the wordlist cracks every entry at once (each has its own salt, so each
         // candidate is checked against each still-unsolved hash).
-        const test = (pw: string): boolean => {
+        const test = (pw: string, raw?: Uint8Array): boolean => {
           let all = true;
           for (const e of crackable) {
-            if (e.pw === null && matchesCrypt(c, pw, e.hash)) e.pw = pw;
+            if (e.pw === null && matchesCrypt(c, raw ?? pw, e.hash)) e.pw = pw;
             if (e.pw === null) all = false;
           }
           return all;

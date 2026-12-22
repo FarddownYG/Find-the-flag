@@ -9,6 +9,9 @@
  *
  * This file runs in the tool worker. Nothing here touches the DOM.
  */
+import { t } from '../i18n';
+import { concatBytes, toHex } from '../lib/bytes';
+import { ToolError } from './errors';
 import type { WordlistFile } from './types';
 
 export interface WordlistProgress {
@@ -37,23 +40,61 @@ export interface CrackOptions {
 
 const DEFAULT_EVERY_MS = 200;
 
-/** True when this blob is a gzip stream (by name, or the 1f 8b magic — set on the WordlistFile). */
+/** True when the file name says gzip. The reader itself trusts the magic bytes, not the name. */
 export const isGzipName = (name: string): boolean => /\.(gz|gzip)$/i.test(name);
 
 function aborted(signal?: AbortSignal): boolean {
   return signal?.aborted ?? false;
 }
 
+/** A line that is not valid UTF-8 (rockyou.txt has thousands): read as Latin-1, raw bytes kept. */
+export interface LegacyLine {
+  text: string;
+  raw: Uint8Array;
+}
+export type WordlistLine = string | LegacyLine;
+
+const NL = 10;
+const CR = 13;
+
+/** Complete lines of a block of bytes, empty ones dropped. */
+function splitLines(block: Uint8Array): WordlistLine[] {
+  try {
+    return new TextDecoder('utf-8', { fatal: true })
+      .decode(block)
+      .split('\n')
+      .map((l) => l.replace(/\r$/, ''))
+      .filter((l) => l !== '');
+  } catch {
+    // At least one line is not UTF-8: decode line by line so that only those fall back.
+    const latin1 = new TextDecoder('windows-1252');
+    const out: WordlistLine[] = [];
+    for (let from = 0; from < block.length;) {
+      let to = block.indexOf(NL, from);
+      if (to < 0) to = block.length;
+      const raw = block.slice(from, to > from && block[to - 1] === CR ? to - 1 : to);
+      from = to + 1;
+      if (raw.length === 0) continue;
+      const text = new TextDecoder('utf-8').decode(raw);
+      out.push(text.includes('\ufffd') ? { text: latin1.decode(raw), raw } : text);
+    }
+    return out;
+  }
+}
+
 /**
  * Yield every line of a streamed wordlist, lazily. Lines are trimmed of the trailing \r; empty
- * lines are skipped. The decoder is streaming, so a multi-byte UTF-8 character split across two
- * chunks is decoded correctly. Reports the compressed bytes consumed through `onBytes`.
+ * lines are skipped. Bytes are split on line breaks before decoding, so a multi-byte UTF-8
+ * character split across two chunks is decoded correctly. Reports the compressed bytes consumed
+ * through `onBytes`.
  */
 export async function* streamLines(
   file: WordlistFile,
   signal?: AbortSignal,
   onBytes?: (bytesRead: number) => void,
-): AsyncGenerator<string> {
+): AsyncGenerator<WordlistLine> {
+  const head = new Uint8Array(await file.blob.slice(0, 2).arrayBuffer());
+  const gz = head[0] === 0x1f && head[1] === 0x8b;
   let source: ReadableStream<Uint8Array> = file.blob.stream();
   // Count compressed bytes (what we read from disk) before any decompression, so the bar tracks
   // the real file size even for a .gz.
@@ -67,34 +108,43 @@ export async function* streamLines(
       },
     }),
   );
-  if (file.gz && typeof DecompressionStream !== 'undefined') {
+  if (gz && typeof DecompressionStream !== 'undefined') {
     source = source.pipeThrough(
       new DecompressionStream('gzip') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>,
     );
   }
 
+  // Notepad and PowerShell save lists as UTF-16 with a byte-order mark.
+  const utf16 = { fffe: 'utf-16le', feff: 'utf-16be' }[toHex(head)];
+  if (utf16) {
+    source = source
+      .pipeThrough(new TextDecoderStream(utf16) as ReadableWritablePair<string, Uint8Array>)
+      .pipeThrough(new TextEncoderStream());
+  }
+
   const reader = source.getReader();
-  const decoder = new TextDecoder('utf-8');
-  let carry = '';
+  let carry = new Uint8Array(0);
   try {
     for (;;) {
       if (aborted(signal)) return;
-      const { done, value } = await reader.read();
-      if (done) break;
-      carry += decoder.decode(value, { stream: true });
-      let nl = carry.indexOf('\n');
-      while (nl !== -1) {
-        const line = carry.slice(0, nl).replace(/\r$/, '');
-        carry = carry.slice(nl + 1);
-        if (line) yield line;
-        nl = carry.indexOf('\n');
+      let step: ReadableStreamReadResult<Uint8Array>;
+      try {
+        step = await reader.read();
+      } catch (e) {
+        // A truncated or damaged .gz surfaces here as a bare TypeError.
+        if (gz) throw new ToolError(t('core.wordlist.badGzip', { name: file.name }));
+        throw e;
       }
+      if (step.done) break;
+      const data = concatBytes(carry, step.value);
+      const end = data.lastIndexOf(NL) + 1;
+      if (end > 0) yield* splitLines(data.subarray(0, end));
+      carry = data.slice(end);
       // A single line longer than a safety cap is almost certainly a binary file, not a wordlist:
       // drop the runaway buffer rather than grow it without bound.
       if (carry.length > 1 << 20) carry = carry.slice(-(1 << 16));
     }
-    const tail = (carry + decoder.decode()).replace(/\r$/, '');
-    if (tail) yield tail;
+    yield* splitLines(carry);
   } finally {
     await reader.cancel().catch(() => {});
   }
@@ -115,10 +165,12 @@ export interface CrackResult {
  * Try candidates against `test(password)` until it returns true, over the built-in list then the
  * streamed wordlist (each optionally mangled). Reports progress on a timer, stops on a hit or on
  * the abort signal. `test` may be async (hashing in hash-wasm is sync, but AES/PBKDF2 is not).
+ * For a list line that is not UTF-8, `test` runs a second time with the line's own bytes in `raw`:
+ * the password may have been hashed as UTF-8 or in the list's encoding.
  */
 export async function crackWordlist(
   file: WordlistFile | null,
-  test: (password: string) => boolean | Promise<boolean>,
+  test: (password: string, raw?: Uint8Array) => boolean | Promise<boolean>,
   opts: CrackOptions = {},
 ): Promise<CrackResult> {
   const { onProgress, signal, builtins, mangle, everyMs = DEFAULT_EVERY_MS } = opts;
@@ -138,9 +190,11 @@ export async function crackWordlist(
 
   // One candidate and its mangled variants; returns the hit or null.
   const tryWord = async (word: string): Promise<string | null> => {
+    if (!word) return null;
     const base = word.trim();
-    if (!base) return null;
-    const variants = mangle ? [base, ...mangle(base)] : [base];
+    // Verbatim first (a password may end with a space), then without the stray blanks.
+    const variants = base === word || !base ? [word] : [word, base];
+    if (mangle && base) variants.push(...mangle(base));
     for (const v of variants) {
       if (seen.has(v)) continue;
       seen.add(v);
@@ -165,7 +219,10 @@ export async function crackWordlist(
 
   if (file) {
     for await (const line of streamLines(file, signal, (b) => (bytesRead = b))) {
-      const hit = await tryWord(line);
+      let hit = await tryWord(typeof line === 'string' ? line : line.text);
+      if (hit === null && typeof line !== 'string' && (await test(line.text, line.raw))) {
+        hit = line.text;
+      }
       if (hit !== null) {
         await report(true);
         return { found: hit, tested, elapsed: Date.now() - start, stopped: false };

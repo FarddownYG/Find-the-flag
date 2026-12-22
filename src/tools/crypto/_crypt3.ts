@@ -45,7 +45,7 @@ async function makeHashers(): Promise<{ md5: Hasher; sha256: Hasher; sha512: Has
 
 /** Build the hashers once; the returned object cracks many candidates without re-init. */
 export interface Crypt3 {
-  verify: (password: string, setting: string) => string | null;
+  verify: (password: string | Uint8Array, setting: string) => string | null;
 }
 
 const repeatTo = (block: Uint8Array, n: number): Uint8Array => {
@@ -170,10 +170,10 @@ function parseSetting(setting: string): { id: string; salt: string; rounds: numb
 
 export async function initCrypt3(): Promise<Crypt3> {
   const h = await makeHashers();
-  const verify = (password: string, setting: string): string | null => {
+  const verify = (password: string | Uint8Array, setting: string): string | null => {
     const parsed = parseSetting(setting);
     if (!parsed) return null;
-    const pw = utf8Encode(password);
+    const pw = typeof password === 'string' ? utf8Encode(password) : password;
     const salt = utf8Encode(parsed.salt);
     if (parsed.id === '1') {
       const hash = md5crypt(h.md5, pw, salt);
@@ -188,7 +188,7 @@ export async function initCrypt3(): Promise<Crypt3> {
 }
 
 /** True when `password` produces exactly the target crypt hash. */
-export function matchesCrypt(c: Crypt3, password: string, target: string): boolean {
+export function matchesCrypt(c: Crypt3, password: string | Uint8Array, target: string): boolean {
   const got = c.verify(password, target);
   return got !== null && got === target;
 }
