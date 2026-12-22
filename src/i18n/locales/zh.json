@@ -1271,6 +1271,7 @@
   "tool.base64.examples.encode-text": "编码文本",
   "tool.base64.name": "Base64",
   "tool.base64.note.binary": "输出是二进制数据——请查看 hex 视图，或发送到“文件类型”。",
+  "tool.base64.note.cut": "多出一个字符，未产生任何字节：输入可能被截断，或混入了多余字符。",
   "tool.base64.options.alphabet.choices.std": "标准 +/",
   "tool.base64.options.alphabet.choices.url": "URL-safe -_",
   "tool.base64.options.alphabet.label": "字母表",

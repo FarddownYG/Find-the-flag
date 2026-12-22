@@ -1364,6 +1364,7 @@
   "tool.base64.examples.encode-text": "Закодировать текст",
   "tool.base64.name": "Base64",
   "tool.base64.note.binary": "Вывод двоичный — откройте hex-вид или отправьте его в «Тип файла».",
+  "tool.base64.note.cut": "Остался лишний символ, не давший ни одного байта: вероятно, ввод обрезан или содержит посторонний символ.",
   "tool.base64.options.alphabet.choices.std": "Стандартный +/",
   "tool.base64.options.alphabet.choices.url": "URL-safe -_",
   "tool.base64.options.alphabet.label": "Алфавит",

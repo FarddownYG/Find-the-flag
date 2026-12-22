@@ -1302,6 +1302,7 @@
   "tool.base64.examples.encode-text": "Encode text",
   "tool.base64.name": "Base64",
   "tool.base64.note.binary": "Output is binary — see the hex view, or pipe it to File type.",
+  "tool.base64.note.cut": "One character is left over and gave no byte: the input is probably cut off or has a stray character.",
   "tool.base64.options.alphabet.choices.std": "Standard +/",
   "tool.base64.options.alphabet.choices.url": "URL-safe -_",
   "tool.base64.options.alphabet.label": "Alphabet",

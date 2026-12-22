@@ -1302,6 +1302,7 @@
   "tool.base64.examples.encode-text": "Encoder du texte",
   "tool.base64.name": "Base64",
   "tool.base64.note.binary": "La sortie est binaire — regarde la vue hex, ou envoie-la vers Type de fichier.",
+  "tool.base64.note.cut": "Un caractère reste en trop et n’a donné aucun octet : l’entrée est sans doute tronquée ou contient un caractère parasite.",
   "tool.base64.options.alphabet.choices.std": "Standard +/",
   "tool.base64.options.alphabet.choices.url": "URL-safe -_",
   "tool.base64.options.alphabet.label": "Alphabet",

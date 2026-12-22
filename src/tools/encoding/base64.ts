@@ -49,10 +49,14 @@ export default defineTool({
   run({ bytes }, { mode, alphabet, pad }) {
     const abc = alphabet === 'url' ? URL_SAFE : STD;
     if (mode === 'encode') return [{ type: 'text', value: toBase64(bytes, abc, pad) }];
-    const text = new TextDecoder().decode(bytes);
+    // A "data:image/png;base64,…" URI copied from a page: only what follows the comma is Base64.
+    const text = new TextDecoder().decode(bytes).replace(/^\s*data:[^,\n]*;base64,/i, '');
     const out = fromBase64(text, abc);
+    // 4n + 1 characters: the last one holds only 6 bits, so it gave no byte.
+    const cut = text.replace(/\s+/g, '').replace(/=+$/, '').length % 4 === 1;
     return [
       { type: 'bytes', value: out, filename: 'decoded.bin' },
+      ...(cut ? [{ type: 'note' as const, level: 'warn' as const, text: T('note.cut') }] : []),
       ...(isValidUtf8(out)
         ? []
         : [
