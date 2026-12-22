@@ -194,3 +194,11 @@ describe('decoding a pattern', () => {
     await expect(run('')).rejects.toThrow(/Paste the pattern/);
   });
 });
+
+describe('block-character drawings', () => {
+  it('reads spaces as light modules when the dark blocks alone do not line up', () => {
+    const p = parseModules('██  ██\n  ██  \n██████', { onesAreLight: false, spaceIsLight: false });
+    expect(p.cols).toBe(6);
+    expect(p.rows[0]).toEqual([true, true, false, false, true, true]);
+  });
+});

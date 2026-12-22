@@ -37,8 +37,19 @@ function checkSize(cols: number, rows: number): void {
   }
 }
 
-/** Modules: one character per module, one line per row. */
+/**
+ * Modules: one character per module, one line per row. A drawing made of dark glyphs and spaces
+ * only ("██  ██", as a terminal prints a QR code) is read with the spaces as light modules when
+ * reading them as separators gives rows of different widths.
+ */
 export function parseModules(text: string, opts: ParseOptions): Pattern {
+  const art = !opts.spaceIsLight && /[█■▉▇▮]/.test(text) && !/[01▯□░_.·,;\t]/.test(text);
+  if (art) {
+    const separated = text.split(/\r?\n/).map((line) => line.replace(/ /g, '').length);
+    if (new Set(separated.filter((n) => n > 0)).size > 1) {
+      return parseModules(text, { ...opts, spaceIsLight: true });
+    }
+  }
   const rows: boolean[][] = [];
   const lines = text.split(/\r?\n/);
   lines.forEach((line, i) => {
