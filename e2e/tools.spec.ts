@@ -23,8 +23,13 @@ for (const tool of TOOLS) {
           .locator('.examples')
           .getByRole('button', { name: ex.label, exact: true })
           .click();
+        // The result only (flag strip and output blocks): the demo banner next to them repeats the
+        // example's label, which can contain the expected text and make a silent tool pass.
         const out = page.locator('.pane-out');
-        await expect(out).toContainText(ex.expect, { timeout: 15_000 });
+        const result = out.locator('.flag-strip, .out-stack');
+        await expect
+          .poll(async () => (await result.allTextContents()).join('\n'), { timeout: 15_000 })
+          .toContain(ex.expect);
         await expect(out.locator('.note-error')).toHaveCount(0);
         expect(errors).toEqual([]);
       });
