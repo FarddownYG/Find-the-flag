@@ -257,7 +257,7 @@ describe('semaphore', () => {
           number,
           number,
         ];
-        const dx = (mirror ? -1 : 1) * (x2 - x1);
+        const dx = (mirror ? 1 : -1) * (x2 - x1);
         return (Math.round(Math.atan2(dx, y2 - y1) / (Math.PI / 4)) + 8) % 8;
       })
       .sort((a, b) => a - b);
@@ -306,6 +306,20 @@ describe('semaphore', () => {
     for (const k of alpha.keys(MIRROR)) {
       expect(drawnPositions(k.glyph, true)).toEqual(at(k.text));
     }
+  });
+
+  // Standard charts (signaller facing the reader): A is the signaller's right arm held low, so it
+  // points down and to the LEFT of the picture; G is its mirror, down and to the right.
+  it('draws the letters as the reader of a chart sees them', () => {
+    const armEnds = (letter: string) =>
+      keys
+        .find((k) => k.text === letter)!
+        .glyph.shapes.filter((s) => s.width === 2.8)
+        .map((s) => Number(s.d.match(/-?\d+(\.\d+)?/g)![2]));
+    expect(Math.min(...armEnds('A'))).toBeLessThan(20);
+    expect(Math.max(...armEnds('A'))).toBeLessThan(40);
+    expect(Math.max(...armEnds('G'))).toBeGreaterThan(40);
+    expect(Math.min(...armEnds('G'))).toBeGreaterThan(20);
   });
 
   it('draws two flags (red and yellow halves) on every figure', () => {

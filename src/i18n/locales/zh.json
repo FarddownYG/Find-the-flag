@@ -8795,7 +8795,7 @@
   "tool.symbol-ciphers.options.alphabet.choices.semaphore": "旗语",
   "tool.symbol-ciphers.options.alphabet.hint": "要读取或绘制的图形。文本框下方的键盘显示这个字母表的符号。",
   "tool.symbol-ciphers.options.alphabet.label": "字母表",
-  "tool.symbol-ciphers.options.mirror.hint": "旗语：从另一侧画出信号员（A 的低位旗在左边）。如果对照表得到的是乱码，可以试试。",
+  "tool.symbol-ciphers.options.mirror.hint": "旗语：从另一侧画出信号员（A 的低位旗在右边）。如果对照表得到的是乱码，可以试试。",
   "tool.symbol-ciphers.options.mirror.label": "镜像",
   "tool.symbol-ciphers.options.perRow.hint": "图片每行放多少个符号，超出后单词换到下一行。",
   "tool.symbol-ciphers.options.perRow.label": "每行符号数",

@@ -70,7 +70,7 @@ export default defineTool({
       },
     ),
     mirror: bool('Mirrored', false, {
-      hint: 'Semaphore: draw the signaller as seen from the other side (A with its low flag on the left). Try it if a chart gives nonsense.',
+      hint: 'Semaphore: draw the signaller as seen from the other side (A with its low flag on the right). Try it if a chart gives nonsense.',
       showIf: (v) => v.alphabet === 'semaphore',
     }),
     perRow: number('Symbols per row', 12, {

@@ -9070,7 +9070,7 @@
   "tool.symbol-ciphers.options.alphabet.choices.semaphore": "Semaphore flags",
   "tool.symbol-ciphers.options.alphabet.hint": "The pictures to read or to draw. The keyboard under the text box shows the symbols of this alphabet.",
   "tool.symbol-ciphers.options.alphabet.label": "Alphabet",
-  "tool.symbol-ciphers.options.mirror.hint": "Semaphore: draw the signaller as seen from the other side (A with its low flag on the left). Try it if a chart gives nonsense.",
+  "tool.symbol-ciphers.options.mirror.hint": "Semaphore: draw the signaller as seen from the other side (A with its low flag on the right). Try it if a chart gives nonsense.",
   "tool.symbol-ciphers.options.mirror.label": "Mirrored",
   "tool.symbol-ciphers.options.perRow.hint": "How many symbols fit on a line of the picture before a word moves down.",
   "tool.symbol-ciphers.options.perRow.label": "Symbols per row",

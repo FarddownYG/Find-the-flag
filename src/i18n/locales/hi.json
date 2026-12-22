@@ -9070,7 +9070,7 @@
   "tool.symbol-ciphers.options.alphabet.choices.semaphore": "सेमाफ़ोर झंडे",
   "tool.symbol-ciphers.options.alphabet.hint": "पढ़ने या बनाने के लिए चित्र। टेक्स्ट बॉक्स के नीचे का कीबोर्ड इस वर्णमाला के प्रतीक दिखाता है।",
   "tool.symbol-ciphers.options.alphabet.label": "वर्णमाला",
-  "tool.symbol-ciphers.options.mirror.hint": "सेमाफ़ोर: संकेतक को दूसरी ओर से देखा गया बनाएँ (A का निचला झंडा बाईं ओर)। अगर कोई चार्ट बेतुके अक्षर दे तो इसे आज़माएँ।",
+  "tool.symbol-ciphers.options.mirror.hint": "सेमाफ़ोर: संकेतक को दूसरी ओर से देखा गया बनाएँ (A का निचला झंडा दाईं ओर)। अगर कोई चार्ट बेतुके अक्षर दे तो इसे आज़माएँ।",
   "tool.symbol-ciphers.options.mirror.label": "उल्टा (मिरर)",
   "tool.symbol-ciphers.options.perRow.hint": "शब्द के नीचे जाने से पहले चित्र की एक पंक्ति में कितने प्रतीक आएँ।",
   "tool.symbol-ciphers.options.perRow.label": "प्रति पंक्ति प्रतीक",

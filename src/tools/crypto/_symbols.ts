@@ -30,7 +30,7 @@ export type Token =
   | { type: 'newline' };
 
 export interface SymbolOptions {
-  /** Semaphore: draw the figure as seen from the other side (A's flag on the left). */
+  /** Semaphore: draw the figure as seen from the other side (A's flag on the right). */
   mirror: boolean;
 }
 
@@ -155,9 +155,10 @@ const pigpen: Alphabet = {
 // ---------------------------------------------------------------------------------------------
 // Flag semaphore
 //
-// Eight arm positions, numbered from straight down (0) by steps of 45 degrees towards the right
-// of the picture: 0 down, 1 low right, 2 right, 3 high right, 4 up, 5 high left, 6 left,
-// 7 low left. A letter is the pair of positions of the two arms (arms are interchangeable).
+// Eight arm positions, numbered from straight down (0) by steps of 45 degrees towards the
+// signaller's right hand side, which is the LEFT of the picture: charts show the signaller facing
+// the reader. So 0 down, 1 low left, 2 left, 3 high left, 4 up, 5 high right, 6 right,
+// 7 low right (A has its flag low on the left, G low on the right). A letter is the pair of positions of the two arms (arms are interchangeable).
 
 const SEMAPHORE_PAIRS: Record<string, readonly [number, number]> = {
   A: [0, 1],
@@ -213,7 +214,8 @@ function semaphoreGlyph(pair: readonly [number, number], mirror: boolean): Glyph
   const sameShoulder = arms[0]!.side === arms[1]!.side;
   const shapes: GlyphShape[] = [];
   const { cx, shoulderY: sy, shoulderDx: dx } = SEM;
-  const flip = (x: number) => (mirror ? 2 * cx - x : x);
+  // The geometry below counts positions towards +x; the reader's view is its mirror image.
+  const flip = (x: number) => (mirror ? x : 2 * cx - x);
   const line = (x1: number, y1: number, x2: number, y2: number, width = 2.6): GlyphShape => ({
     d: `M${r2(flip(x1))} ${r2(y1)}L${r2(flip(x2))} ${r2(y2)}`,
     width,

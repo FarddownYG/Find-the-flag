@@ -9620,7 +9620,7 @@
   "tool.symbol-ciphers.options.alphabet.choices.semaphore": "Флажковый семафор",
   "tool.symbol-ciphers.options.alphabet.hint": "Картинки, которые нужно прочитать или нарисовать. Клавиатура под полем ввода показывает символы этого алфавита.",
   "tool.symbol-ciphers.options.alphabet.label": "Алфавит",
-  "tool.symbol-ciphers.options.mirror.hint": "Семафор: рисует сигнальщика с другой стороны (A с нижним флажком слева). Попробуйте, если по таблице выходит бессмыслица.",
+  "tool.symbol-ciphers.options.mirror.hint": "Семафор: рисует сигнальщика с другой стороны (A с нижним флажком справа). Попробуйте, если по таблице выходит бессмыслица.",
   "tool.symbol-ciphers.options.mirror.label": "Зеркально",
   "tool.symbol-ciphers.options.perRow.hint": "Сколько символов помещается в строке картинки, прежде чем слово переносится.",
   "tool.symbol-ciphers.options.perRow.label": "Символов в строке",

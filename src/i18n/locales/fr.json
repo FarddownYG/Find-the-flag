@@ -9070,7 +9070,7 @@
   "tool.symbol-ciphers.options.alphabet.choices.semaphore": "Sémaphore à drapeaux",
   "tool.symbol-ciphers.options.alphabet.hint": "Les images à lire ou à dessiner. Le clavier sous la zone de texte montre les symboles de cet alphabet.",
   "tool.symbol-ciphers.options.alphabet.label": "Alphabet",
-  "tool.symbol-ciphers.options.mirror.hint": "Sémaphore : dessine le signaleur vu de l’autre côté (A avec son drapeau bas à gauche). À essayer si un tableau donne n’importe quoi.",
+  "tool.symbol-ciphers.options.mirror.hint": "Sémaphore : dessine le signaleur vu de l’autre côté (A avec son drapeau bas à droite). À essayer si un tableau donne n’importe quoi.",
   "tool.symbol-ciphers.options.mirror.label": "En miroir",
   "tool.symbol-ciphers.options.perRow.hint": "Nombre de symboles par ligne de l’image avant qu’un mot passe à la ligne.",
   "tool.symbol-ciphers.options.perRow.label": "Symboles par ligne",
