@@ -3,7 +3,7 @@
  * These are links, not tools that run here — every link opens in a new tab. Built with the same
  * `h()` text-node builder and design tokens as the rest of the app; no markup is ever injected.
  */
-import { t } from '../i18n';
+import { t, tOr } from '../i18n';
 import {
   RESOURCE_CATEGORIES,
   RESOURCE_KINDS,
@@ -20,12 +20,16 @@ import { externalLink } from './links';
 const catLabel = (c: ResourceCategory): string => t(`ui.resources.cat.${c}`);
 const kindLabel = (k: ResourceKind): string => t(`ui.resources.kind.${k}`);
 
+/** The directory is written in French; both texts are translated under ui.resources.*. */
+const nameOf = (r: Resource): string => tOr(`ui.resources.name.${r.id}`, r.name);
+const descriptionOf = (r: Resource): string => tOr(`ui.resources.item.${r.id}`, r.description);
+
 function matches(r: Resource, cat: string, kind: string, query: string): boolean {
   if (cat && r.category !== cat) return false;
   if (kind && r.kind !== kind) return false;
   if (query) {
     const q = query.toLowerCase();
-    if (!r.name.toLowerCase().includes(q) && !r.description.toLowerCase().includes(q)) return false;
+    if (!`${nameOf(r)}\n${descriptionOf(r)}`.toLowerCase().includes(q)) return false;
   }
   return true;
 }
@@ -37,12 +41,12 @@ function entryCard(r: Resource): HTMLElement {
     externalLink(
       r.url,
       [
-        h('span', { class: 'res-name' }, r.name),
+        h('span', { class: 'res-name' }, nameOf(r)),
         h('span', { class: `res-kind res-kind-${r.kind}` }, kindLabel(r.kind)),
       ],
       { class: 'res-link' },
     ),
-    h('p', { class: 'res-desc' }, r.description),
+    h('p', { class: 'res-desc' }, descriptionOf(r)),
   );
 }
 
