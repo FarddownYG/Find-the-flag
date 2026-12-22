@@ -160,6 +160,8 @@ export function parseHttpStream(
 ): HttpMessage[] {
   const out: HttpMessage[] = [];
   let pos = 0;
+  /** Requests answered so far: an interim 1xx reply is not the answer yet. */
+  let answered = 0;
   while (pos < data.length) {
     while (data[pos] === 13 || data[pos] === 10) pos++;
     if (pos >= data.length) break;
@@ -190,7 +192,8 @@ export function parseHttpStream(
     };
     const te = (headerOf(msg, 'transfer-encoding') ?? '').toLowerCase();
     const cl = headerOf(msg, 'content-length');
-    const answeredMethod = requestMethods[out.length] ?? '';
+    const answeredMethod = requestMethods[answered] ?? '';
+    if (head.status >= 200 || head.status === 101) answered++;
     const noBody =
       kind === 'response' &&
       (answeredMethod === 'HEAD' ||

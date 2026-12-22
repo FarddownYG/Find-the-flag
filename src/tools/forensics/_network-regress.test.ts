@@ -212,3 +212,32 @@ describe('pcap decoding', () => {
     expect(s!.missingBytes).toBe(0);
   });
 });
+
+describe('HTTP in a capture', () => {
+  it('matches a HEAD answer to its request after a 100 Continue', () => {
+    // RFC 9110 15.2: a 1xx reply is interim, the final answer still follows.
+    const cap = conversation(80, [
+      [0, ascii('POST /up HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n')],
+      [1, ascii('HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n')],
+      [0, ascii('HEAD /x HTTP/1.1\r\nHost: h\r\n\r\nGET /y HTTP/1.1\r\nHost: h\r\n\r\n')],
+      [1, ascii('HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n')],
+      [1, ascii('HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n\r\nno')],
+    ]);
+    const seen = analyze(cap)
+      .http()
+      .map((x) => [x.request?.uri, x.response?.status, x.response?.body.length]);
+    expect(seen).toEqual([
+      ['/up', 201, 0],
+      ['/x', 200, 0],
+      ['/y', 404, 2],
+    ]);
+  });
+
+  it('keeps accents in a Basic login', () => {
+    // base64 of UTF-8 "admin:pässword" (Python base64.b64encode)
+    const cap = conversation(80, [
+      [0, ascii('GET / HTTP/1.1\r\nAuthorization: Basic YWRtaW46cMOkc3N3b3Jk\r\n\r\n')],
+    ]);
+    expect(analyze(cap).credentials()[0]).toMatchObject({ user: 'admin', secret: 'pässword' });
+  });
+});

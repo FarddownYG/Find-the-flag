@@ -1,4 +1,4 @@
-import { fromBase64, latin1Decode, u16be } from '../../lib/bytes';
+import { fromBase64, isValidUtf8, latin1Decode, u16be, utf8Decode } from '../../lib/bytes';
 import { printable } from './_pcap-addr';
 import { TCP_PORTS } from './_pcap-decode';
 import {
@@ -108,9 +108,15 @@ function lineEvents(s: Stream): LineEvent[] {
   return out;
 }
 
+/** A login as typed: UTF-8 when it is (accents kept), control bytes shown as ".". */
+const credText = (b: Uint8Array): string => {
+  if (!isValidUtf8(b)) return printable(latin1Decode(b));
+  return utf8Decode(b).replace(/\p{Cc}/gu, '.');
+};
+
 function b64Text(s: string): string | null {
   try {
-    return printable(latin1Decode(fromBase64(s)));
+    return credText(fromBase64(s));
   } catch {
     return null;
   }
