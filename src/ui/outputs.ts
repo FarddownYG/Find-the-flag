@@ -3,7 +3,7 @@ import { findFlags } from '../core/flags';
 import type { RawInput } from '../core/prepare';
 import { TOOLS } from '../core/registry';
 import type { Category, Output, RgbaImage, ToolResult } from '../core/types';
-import { formatSize, isValidUtf8, printableRatio, utf8Decode } from '../lib/bytes';
+import { formatSize, looksLikeText, utf8Decode } from '../lib/bytes';
 import { clear, copyText, downloadBytes, h, type Child } from './dom';
 import { t } from '../i18n';
 import { categoryName, toolName } from '../i18n/tool-text';
@@ -204,7 +204,7 @@ export function hexView(bytes: Uint8Array, rowsPerPage = 64): HTMLElement {
 }
 
 function bytesBlock(o: Extract<Output, { type: 'bytes' }>, ctx: OutputContext): HTMLElement {
-  const textual = isValidUtf8(o.value) && printableRatio(o.value) > 0.85;
+  const textual = looksLikeText(o.value);
   const body = h('div', { class: 'out-body' });
   let mode: 'text' | 'hex' = textual ? 'text' : 'hex';
   const tabs = h('span', { class: 'seg seg-sm', role: 'group', 'aria-label': 'View as' });

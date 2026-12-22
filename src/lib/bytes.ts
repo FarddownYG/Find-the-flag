@@ -116,6 +116,23 @@ export function printableRatio(b: Uint8Array): number {
   return n / b.length;
 }
 
+/**
+ * Should these bytes be shown as text? Valid UTF-8 with few control characters, in any script:
+ * printableRatio() counts ASCII only, so it takes Russian or Chinese text for binary.
+ */
+export function looksLikeText(b: Uint8Array): boolean {
+  if (b.length === 0 || !isValidUtf8(b)) return false;
+  let total = 0;
+  let control = 0;
+  // A sample is enough. The cut may split its last character, which then counts as one character.
+  for (const ch of new TextDecoder().decode(b.subarray(0, 65536))) {
+    total++;
+    const c = ch.codePointAt(0)!;
+    if ((c < 0x20 && c !== 9 && c !== 10 && c !== 13) || (c >= 0x7f && c < 0xa0)) control++;
+  }
+  return control / total < 0.15;
+}
+
 export function concatBytes(...parts: Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((a, p) => a + p.length, 0));
   let o = 0;
