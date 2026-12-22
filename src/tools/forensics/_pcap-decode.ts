@@ -350,14 +350,14 @@ export const LINK_NAMES: Record<number, string> = {
   276: 'Linux cooked v2 (SLL2)',
 };
 
-// ---------- IPv4 fragment reassembly ----------
+// ---------- IP fragment reassembly ----------
 
 interface FragSet {
   parts: { off: number; data: Uint8Array }[];
   total: number;
 }
 
-/** Collects IPv4 fragments; keyed by src/dst/id/protocol. One table per capture. */
+/** Collects IPv4 and IPv6 fragments; keyed by src/dst/id. One table per capture. */
 export class FragmentTable {
   private sets = new Map<string, FragSet>();
 
@@ -641,12 +641,26 @@ export function decodePacket(raw: RawPacket, frags: FragmentTable): Decoded {
     }
     const src = fmtIPv6(b, off + 8);
     const dst = fmtIPv6(b, off + 24);
-    if (next === 44) {
-      d.src = src;
-      d.dst = dst;
-      d.proto = 'IPv6';
-      d.info = 'Fragmented IPv6 datagram';
-      return d;
+    let body = b.subarray(Math.min(p, end), end);
+    if (next === 44 && p + 8 <= end) {
+      const fo = u16be(b, p + 2);
+      const id = u32be(b, p + 4);
+      const more = (fo & 1) !== 0;
+      next = b[p]!;
+      const part = b.subarray(p + 8, end);
+      // Offset 0 and nothing more to come is an "atomic" fragment: the datagram is whole (RFC 6946).
+      const whole =
+        fo >> 3 === 0 && !more
+          ? part
+          : frags.add(`${src}|${dst}|${id}|v6`, fo & 0xfff8, more, part);
+      if (!whole) {
+        d.src = src;
+        d.dst = dst;
+        d.proto = 'IPv6';
+        d.info = 'Fragmented IPv6 datagram';
+        return d;
+      }
+      body = whole;
     }
     if (p > end) {
       d.bad = true;
@@ -659,7 +673,7 @@ export function decodePacket(raw: RawPacket, frags: FragmentTable): Decoded {
       dst,
       ttl: b[off + 7]!,
       proto: next,
-      body: b.subarray(p, end),
+      body,
       v6: true,
     });
     return d;

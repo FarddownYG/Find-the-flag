@@ -4,6 +4,7 @@ import { asRep, asReq, buildKerberosPcap, tgsRep } from './_krb5-fixtures';
 import { extractKerberos } from './_krb5';
 import { extractNtlm } from './_ntlm';
 import { analyze } from './_pcap-analyze';
+import { findFlagHits } from './_pcap-extract';
 import kerberosTool from './kerberos-extract';
 
 // Regressions found by running the network tools against tools FTF did not write (scapy, impacket,
@@ -174,5 +175,40 @@ describe('NTLM hashes', () => {
       [0, authenticate('Админ')],
     ]);
     expect(lines(cap)).toEqual([`Админ::Domain:0123456789abcdef:${PROOF}:${BLOB}`]);
+  });
+});
+
+describe('pcap decoding', () => {
+  const v6 = (next: number, body: Uint8Array): Uint8Array => {
+    const addr = (last: number) => [0x20, 1, 0xd, 0xb8, ...new Array<number>(11).fill(0), last];
+    return cat([0x60, 0, 0, 0], be16(body.length), [next, 64], addr(1), addr(2), body);
+  };
+  const fragment = (offset: number, more: boolean, data: Uint8Array): Uint8Array =>
+    v6(44, cat([17, 0], be16(offset | (more ? 1 : 0)), be32(0xcafe), data));
+  const udp = (data: Uint8Array) =>
+    cat(be16(1234), be16(9999), be16(8 + data.length), [0, 0], data);
+  const text = ascii(`${'x'.repeat(40)} flag{v6_fragment}`);
+  const flags = (cap: Uint8Array) => findFlagHits(analyze(cap)).map((f) => f.flag);
+
+  it('puts IPv6 fragments back together, in any order (RFC 8200)', () => {
+    const d = udp(text);
+    const cap = pcap(101, [
+      fragment(48, false, d.subarray(48)),
+      fragment(0, true, d.subarray(0, 48)),
+    ]);
+    expect(flags(cap)).toEqual(['flag{v6_fragment}']);
+    // An atomic fragment is a whole datagram (RFC 6946).
+    expect(flags(pcap(101, [fragment(0, false, d)]))).toEqual(['flag{v6_fragment}']);
+  });
+
+  it('keeps every byte carried by a SYN', () => {
+    // RFC 9293 3.4: the SYN takes the first sequence number, so its data starts at ISN + 1.
+    const cap = pcap(101, [
+      ipv4(A, B, 6, tcp(5000, 80, 0, 0x02, ascii('flag{in_the_'))),
+      ipv4(A, B, 6, tcp(5000, 80, 13, 0x18, ascii('syn}'))),
+    ]);
+    const [s] = analyze(cap).streams;
+    expect(Buffer.from(s!.c2s).toString()).toBe('flag{in_the_syn}');
+    expect(s!.missingBytes).toBe(0);
   });
 });

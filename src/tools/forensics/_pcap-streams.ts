@@ -261,7 +261,10 @@ function buildTcp(pkts: Decoded[]): Stream[] {
     if (t.flags & 0x04) w.rst = true;
     if (p.payload.length) {
       w.hasData = true;
-      side.segs.push({ seq: t.seq, data: p.payload, pkt: p.no });
+      // A SYN takes one sequence number: data it carries (TCP Fast Open, forged packets) starts
+      // right after it.
+      const seq = t.flags & 0x02 ? (t.seq + 1) >>> 0 : t.seq;
+      side.segs.push({ seq, data: p.payload, pkt: p.no });
     }
   }
   return all.map((w, i) => finish(w, i));
