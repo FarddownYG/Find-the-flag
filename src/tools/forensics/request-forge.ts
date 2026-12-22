@@ -5,6 +5,7 @@
  * SQL-injection / XSS tools; for your own CTF or authorised work.
  */
 import { bool, defineTool, select, text } from '../../core/define';
+import { ToolError } from '../../core/errors';
 import type { Output } from '../../core/types';
 import { toolT } from '../../i18n/tool-text';
 import {
@@ -13,6 +14,8 @@ import {
   curlCommand,
   fetchSnippet,
   type HttpMethod,
+  isForbiddenHeader,
+  isValidRegex,
   libEntry,
   type Param,
   PAYLOAD_LIBRARY,
@@ -56,10 +59,10 @@ function parsePairs(raw: string, splitter: RegExp): Param[] {
     });
 }
 
-/** Parse "Name: value" header lines. */
+/** Parse "Name: value" headers, separated by "|" (the option is a one-line box) or newlines. */
 function parseHeaders(raw: string): Param[] {
   return raw
-    .split('\n')
+    .split(/\n|\|(?=\s*[\w-]+\s*:)/)
     .map((s) => s.trim())
     .filter(Boolean)
     .map((s) => {
@@ -73,6 +76,8 @@ function parseHeaders(raw: string): Param[] {
 function toSpec(input: string, o: Opts): RequestSpec {
   const lib = o.payload && o.payload !== 'free' ? libEntry(o.payload) : undefined;
   const slotValue = lib ? lib.value : input;
+  const regex = o.regex.trim();
+  if (regex && !isValidRegex(regex)) throw new ToolError(T('error.regex', { regex }));
   const cleaners: Cleaner[] = [];
   if (o.stripTags) cleaners.push('stripTags');
   if (o.decodeEntities) cleaners.push('decodeEntities');
@@ -89,7 +94,7 @@ function toSpec(input: string, o: Opts): RequestSpec {
     headers: parseHeaders(o.headers),
     credentials: o.credentials,
     cleaners,
-    regex: o.regex.trim() || undefined,
+    regex: regex || undefined,
   };
 }
 
@@ -119,6 +124,8 @@ export default defineTool({
   ],
   input: 'text',
   live: true,
+  // The payload can come from the library, and an empty one is still a request to build.
+  runsEmpty: () => true,
   placeholder:
     "Free-text payload for the slot, e.g.  zzz' UNION SELECT username,password FROM users-- -",
   options: {
@@ -139,7 +146,7 @@ export default defineTool({
     }),
     params: text('Other parameters', '', {
       placeholder: 'page=1 & sort=asc',
-      hint: 'key=value, separated by & or newlines. These are sent alongside the payload slot.',
+      hint: 'key=value, separated by &. Plain values: they are encoded for you.',
     }),
     slot: text('Payload slot (parameter name)', 'q', {
       hint: 'The parameter that carries the payload.',
@@ -175,7 +182,7 @@ export default defineTool({
     credentials: bool('Send session cookies (credentials: include)', true),
     headers: text('Extra headers', '', {
       placeholder: 'X-Requested-With: XMLHttpRequest',
-      hint: 'One per line: Name: value',
+      hint: 'Name: value, several separated by |',
     }),
     stripTags: bool('Clean: strip HTML tags', false),
     collapseWs: bool('Clean: collapse whitespace', false),
@@ -221,7 +228,7 @@ export default defineTool({
     },
     {
       label: 'Library payload: XSS <img onerror>',
-      input: 'x',
+      input: '',
       options: {
         method: 'GET',
         url: '/search',
@@ -229,13 +236,13 @@ export default defineTool({
         payload: 'xss-img',
         encoding: 'component',
       },
-      expect: 'onerror',
+      expect: 'encodeURIComponent("<img src=x onerror=alert(1)>")',
     },
     {
       label: 'Extract the flag by regex',
       input: `' OR 1=1-- `,
       options: { method: 'POST', url: '/login', slot: 'user', regex: 'flag\\{[^}]+\\}' },
-      expect: 'match',
+      expect: '(no match)',
     },
   ],
   run(input, opts) {
@@ -262,6 +269,14 @@ export default defineTool({
       bytes.push([T('kv.fields'), w.multipart.map((f) => `${f.key}=${f.value}`).join('\n')]);
     if (w.contentType) bytes.push([T('kv.contentType'), w.contentType]);
     out.push({ type: 'kv', label: T('label.bytes'), entries: bytes });
+    if (w.cutAtHash) out.push({ type: 'note', level: 'warn', text: T('note.hashCut') });
+    const refused = spec.headers.filter((h) => isForbiddenHeader(h.key)).map((h) => h.key);
+    if (refused.length)
+      out.push({
+        type: 'note',
+        level: 'warn',
+        text: T('note.forbiddenHeaders', { headers: refused.join(', ') }),
+      });
 
     out.push({ type: 'text', label: T('label.fetch'), value: fetchSnippet(spec) });
     out.push({ type: 'text', label: T('label.curl'), value: curlCommand(spec) });

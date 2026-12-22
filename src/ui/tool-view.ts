@@ -168,10 +168,14 @@ export function renderTool(
     syncUnloadGuard();
   }
 
+  /** A generator or a cheatsheet: the options alone give a result. */
+  const runsEmpty = () =>
+    tool.input === 'text' && !!tool.runsEmpty?.(state.values as OptionValues<OptionSpecs>);
+
   function currentRaw(): RawInput | null {
     if (state.file)
       return { bytes: state.file.bytes, file: state.file.blob, name: state.file.name };
-    if (!state.text) return null;
+    if (!state.text) return runsEmpty() ? { text: '' } : null;
     if (tool.input === 'text' || state.pasteAs === 'text') return { text: state.text };
     return { bytes: state.pasteAs === 'hex' ? fromHex(state.text) : fromBase64(state.text) };
   }

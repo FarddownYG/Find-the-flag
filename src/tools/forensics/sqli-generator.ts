@@ -173,7 +173,8 @@ export default defineTool({
     'sqlite',
   ],
   input: 'text',
-  live: false,
+  // The generator and the cheatsheet need no text, only the pasted-context mode does.
+  runsEmpty: (o) => o.mode !== 'context',
   placeholder:
     'Context mode: paste the form or request (<form …>, a URL with params, an SQL error)',
   options: {

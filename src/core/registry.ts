@@ -1,5 +1,5 @@
 import { setRegisteredTools } from './tool-list';
-import { CATEGORIES, type AnyTool } from './types';
+import { CATEGORIES, type AnyTool, type OptionSpecs, type OptionValues } from './types';
 
 /**
  * Auto-discovery: every file under src/tools/ whose default export is a tool is registered.
@@ -26,6 +26,13 @@ export function validateTools(entries: [string, AnyTool | undefined][]): string[
     seen.set(t.id, path);
     if (!cats.has(t.category)) errors.push(`${path}: unknown category "${t.category}".`);
     if (!t.examples?.length) errors.push(`${path}: at least one example is required.`);
+    // The page runs nothing on an empty input unless runsEmpty says so: the example would be blank.
+    for (const ex of t.examples ?? [])
+      if (
+        ex.input === '' &&
+        !t.runsEmpty?.({ ...defaultOptions(t), ...ex.options } as OptionValues<OptionSpecs>)
+      )
+        errors.push(`${path}: example "${ex.label}" has no input, which needs runsEmpty.`);
   }
   return errors;
 }

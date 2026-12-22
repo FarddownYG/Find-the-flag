@@ -44,7 +44,9 @@ export interface RequestSpec {
   regex?: string;
 }
 
-const PLACEHOLDER_URL = 'https://target.example/item.php';
+/** Where a relative URL points in the curl command, which has no page to be relative to. */
+const PLACEHOLDER_ORIGIN = 'https://target.example';
+const PLACEHOLDER_URL = `${PLACEHOLDER_ORIGIN}/item.php`;
 
 const CONTENT_TYPE: Record<BodyPreset, string | null> = {
   form: 'application/x-www-form-urlencoded',
@@ -52,9 +54,18 @@ const CONTENT_TYPE: Record<BodyPreset, string | null> = {
   multipart: null, // the browser sets multipart/form-data with its own boundary
 };
 
+/**
+ * Header names a page's JavaScript may not set (Fetch standard, "forbidden request-header"). The
+ * browser drops them without a word, so the fetch snippet leaves them out and the tool says so.
+ */
+const FORBIDDEN_HEADER =
+  /^(accept-charset|accept-encoding|access-control-request-(headers|method|private-network)|connection|content-length|cookie2?|date|dnt|expect|host|keep-alive|origin|referer|set-cookie|te|trailer|transfer-encoding|upgrade|via|proxy-.*|sec-.*)$/i;
+
+export const isForbiddenHeader = (name: string): boolean => FORBIDDEN_HEADER.test(name);
+
 // --------------------------------------------------------------------------- encoding primitives
 
-/** UTF-8 → base64 (btoa is defined in browsers and in Node ≥ 16). */
+/** UTF-8 to base64. */
 function toBase64(s: string): string {
   return btoa(unescape(encodeURIComponent(s)));
 }
@@ -67,24 +78,32 @@ function strictUrlEncode(s: string): string {
   );
 }
 
-/** Apply the slot encoding to the payload value. */
-export function encodeSlot(value: string, enc: SlotEncoding): string {
-  switch (enc) {
+/** Is the slot carried in an application/x-www-form-urlencoded string (query or form body)? */
+const isUrlEncodedCarrier = (spec: RequestSpec) => spec.method === 'GET' || spec.body === 'form';
+
+/**
+ * The slot value as it goes on the wire. In a query string or form body, base64 is also
+ * percent-encoded, or the server would read its "+" as a space. JSON and multipart carry values
+ * without percent-encoding, so encodeURIComponent (the transport encoding) does not apply there.
+ */
+export function encodedSlot(spec: RequestSpec): string {
+  const v = spec.slotValue;
+  switch (spec.slotEncoding) {
     case 'component':
-      return encodeURIComponent(value);
+      return isUrlEncodedCarrier(spec) ? encodeURIComponent(v) : v;
     case 'url':
-      return strictUrlEncode(value);
+      return strictUrlEncode(v);
     case 'base64':
-      return toBase64(value);
+      return isUrlEncodedCarrier(spec) ? encodeURIComponent(toBase64(v)) : toBase64(v);
     case 'raw':
-      return value;
+      return v;
   }
 }
 
 // --------------------------------------------------------------------------- the bytes on the wire
 
 export interface Wire {
-  /** The full request line target (URL, with the query string for GET). */
+  /** The URL as the browser requests it (query string included for GET). */
   url: string;
   /** The request body as a literal string, or null when there is none / it is multipart. */
   body: string | null;
@@ -92,6 +111,8 @@ export interface Wire {
   contentType: string | null;
   /** Multipart field list, when body is multipart. */
   multipart?: Param[];
+  /** A raw "#" in a GET payload starts the fragment: the browser sends nothing from there on. */
+  cutAtHash: boolean;
 }
 
 /** One ordinary form/query pair, value percent-encoded the normal way. */
@@ -99,83 +120,128 @@ function pair(p: Param): string {
   return `${encodeURIComponent(p.key)}=${encodeURIComponent(p.value)}`;
 }
 
-function slotPair(spec: RequestSpec): string {
-  return `${encodeURIComponent(spec.slot)}=${encodeSlot(spec.slotValue, spec.slotEncoding)}`;
+/** `a=1&b=2&slot=`: the encoded other pairs plus the slot key, ready for the payload. */
+function pairsPrefix(spec: RequestSpec): string {
+  return [...spec.params.map(pair), `${encodeURIComponent(spec.slot)}=`].join('&');
 }
 
-/** All params + the slot as encoded `a=1&b=2&slot=...` pairs (for form body / query string). */
-function encodedPairs(spec: RequestSpec): string {
-  return [...spec.params.map(pair), slotPair(spec)].join('&');
-}
-
-/** The JSON object literal sent as the body (the slot carries its encoded string value). */
 function jsonObject(spec: RequestSpec): Record<string, string> {
-  const obj: Record<string, string> = {};
-  for (const p of spec.params) obj[p.key] = p.value;
-  obj[spec.slot] =
-    spec.slotEncoding === 'raw' ? spec.slotValue : encodeSlot(spec.slotValue, spec.slotEncoding);
-  return obj;
+  return Object.fromEntries([
+    ...spec.params.map((p) => [p.key, p.value]),
+    [spec.slot, encodedSlot(spec)],
+  ]) as Record<string, string>;
 }
 
-function urlWithQuery(spec: RequestSpec): string {
-  const base = spec.url.trim() || PLACEHOLDER_URL;
-  const sep = base.includes('?') ? '&' : '?';
-  return `${base}${sep}${encodedPairs(spec)}`;
+/** The target URL as typed, without its fragment (never sent). */
+const targetUrl = (spec: RequestSpec) => (spec.url.trim() || PLACEHOLDER_URL).replace(/#.*$/s, '');
+
+/** The target URL up to where the GET parameters go. */
+function queryBase(spec: RequestSpec): string {
+  const base = targetUrl(spec);
+  return base + (!base.includes('?') ? '?' : /[?&]$/.test(base) ? '' : '&');
+}
+
+function resolveUrl(url: string): URL | null {
+  try {
+    return new URL(url, `${PLACEHOLDER_ORIGIN}/`);
+  } catch {
+    return null;
+  }
+}
+
+/** The browser's own URL parser decides what is sent: "'" becomes %27, "#" starts the fragment. */
+function asRequested(url: string): string {
+  const u = resolveUrl(url);
+  if (!u) return url;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(url)) return u.origin + u.pathname + u.search;
+  // Relative: keep what was typed before the query, only the query is normalised.
+  return url.replace(/[?#].*$/s, '') + u.search;
+}
+
+/** The absolute URL for curl. */
+function absoluteUrl(url: string): string {
+  const u = resolveUrl(url);
+  return u ? u.origin + u.pathname + u.search : url;
 }
 
 /** Exactly what would go on the wire (shown so a mis-escape is visible, not debugged blind). */
 export function wire(spec: RequestSpec): Wire {
   if (spec.method === 'GET') {
-    return { url: urlWithQuery(spec), body: null, contentType: null };
+    return {
+      url: asRequested(queryBase(spec) + pairsPrefix(spec) + encodedSlot(spec)),
+      body: null,
+      contentType: null,
+      cutAtHash: encodedSlot(spec).includes('#'),
+    };
   }
-  const url = spec.url.trim() || PLACEHOLDER_URL;
-  if (spec.body === 'json') {
-    return { url, body: JSON.stringify(jsonObject(spec)), contentType: CONTENT_TYPE.json };
-  }
+  const url = asRequested(targetUrl(spec));
+  const contentType = CONTENT_TYPE[spec.body];
   if (spec.body === 'multipart') {
-    const multipart = [
-      ...spec.params,
-      {
-        key: spec.slot,
-        value:
-          spec.slotEncoding === 'raw'
-            ? spec.slotValue
-            : encodeSlot(spec.slotValue, spec.slotEncoding),
-      },
-    ];
-    return { url, body: null, contentType: null, multipart };
+    const multipart = [...spec.params, { key: spec.slot, value: encodedSlot(spec) }];
+    return { url, body: null, contentType, multipart, cutAtHash: false };
   }
-  return { url, body: encodedPairs(spec), contentType: CONTENT_TYPE.form };
+  const body =
+    spec.body === 'json' ? JSON.stringify(jsonObject(spec)) : pairsPrefix(spec) + encodedSlot(spec);
+  return { url, body, contentType, cutAtHash: false };
 }
 
 // ------------------------------------------------- readable slot expression for fetch / xhr
 
-/** A JS expression for the slot value that stays editable in the snippet (the raw payload is
- * visible, wrapped in the encoder), plus whether it is a call or a plain literal to fold in. */
-function slotJs(spec: RequestSpec): { expr: boolean; code: string } {
+/** The encoder call that keeps the raw payload visible and editable, or null when it is a literal. */
+function slotCall(spec: RequestSpec): string | null {
   const q = JSON.stringify(spec.slotValue);
-  switch (spec.slotEncoding) {
-    case 'component':
-      return { expr: true, code: `encodeURIComponent(${q})` };
-    case 'base64':
-      return { expr: true, code: `btoa(${q})` };
-    case 'url':
-      return { expr: false, code: strictUrlEncode(spec.slotValue) };
-    case 'raw':
-      return { expr: false, code: spec.slotValue };
+  const carried = isUrlEncodedCarrier(spec);
+  if (spec.slotEncoding === 'component' && carried) return `encodeURIComponent(${q})`;
+  if (spec.slotEncoding === 'base64') {
+    // btoa() throws on characters above U+00FF: take the UTF-8 bytes first, only when needed.
+    const ascii = [...spec.slotValue].every((c) => c.charCodeAt(0) < 0x80);
+    const b64 = ascii ? `btoa(${q})` : `btoa(unescape(encodeURIComponent(${q})))`;
+    return carried ? `encodeURIComponent(${b64})` : b64;
   }
+  return null;
 }
 
-/** Build a JS string expression: `prefix` + the slot, keeping the payload readable when possible. */
+/** A JS string expression: `prefix` + the slot, keeping the payload readable when possible. */
 function concatSlot(prefix: string, spec: RequestSpec): string {
-  const s = slotJs(spec);
-  return s.expr ? `${JSON.stringify(prefix)} + ${s.code}` : JSON.stringify(prefix + s.code);
+  const call = slotCall(spec);
+  return call ? `${JSON.stringify(prefix)} + ${call}` : JSON.stringify(prefix + encodedSlot(spec));
 }
 
-/** `a=1&b=2&slot=` — the encoded non-slot pairs plus the slot key, ready to concat the payload. */
-function pairsPrefix(spec: RequestSpec): string {
-  const other = spec.params.map(pair).join('&');
-  return `${other ? `${other}&` : ''}${encodeURIComponent(spec.slot)}=`;
+function urlExpr(spec: RequestSpec): string {
+  return spec.method === 'GET'
+    ? concatSlot(queryBase(spec) + pairsPrefix(spec), spec)
+    : JSON.stringify(targetUrl(spec));
+}
+
+/** `const fd = ...` lines for a multipart body, or none. */
+function formDataLines(spec: RequestSpec): string[] {
+  if (spec.method === 'GET' || spec.body !== 'multipart') return [];
+  const append = (key: string, value: string) => `fd.append(${JSON.stringify(key)}, ${value});`;
+  return [
+    'const fd = new FormData();',
+    ...spec.params.map((p) => append(p.key, JSON.stringify(p.value))),
+    append(spec.slot, slotCall(spec) ?? JSON.stringify(encodedSlot(spec))),
+  ];
+}
+
+function bodyExpr(spec: RequestSpec): string | null {
+  if (spec.method === 'GET') return null;
+  if (spec.body === 'multipart') return 'fd';
+  if (spec.body === 'json') return `JSON.stringify(${JSON.stringify(jsonObject(spec))})`;
+  return concatSlot(pairsPrefix(spec), spec);
+}
+
+/** The headers the browser will really send: Content-Type (unless overridden) and the extra ones. */
+function browserHeaders(spec: RequestSpec): Param[] {
+  return allHeaders(spec).filter((h) => !isForbiddenHeader(h.key));
+}
+
+function allHeaders(spec: RequestSpec): Param[] {
+  const type = spec.method === 'GET' ? null : CONTENT_TYPE[spec.body];
+  const overridden = spec.headers.some((h) => h.key.toLowerCase() === 'content-type');
+  return type && !overridden
+    ? [{ key: 'Content-Type', value: type }, ...spec.headers]
+    : spec.headers;
 }
 
 // --------------------------------------------------------------------------- response cleaners
@@ -183,79 +249,58 @@ function pairsPrefix(spec: RequestSpec): string {
 const CLEAN_STEP: Record<Cleaner, string> = {
   stripTags: `t = t.replace(/<[^>]+>/g, " ");`,
   collapseWs: `t = t.replace(/\\s+/g, " ").trim();`,
-  decodeEntities: `t = t.replace(/&nbsp;/g," ").replace(/&amp;/g,"&").replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&quot;/g,'"').replace(/&#0?39;/g,"'");`,
-  jsonPretty: `try { t = JSON.stringify(JSON.parse(t), null, 2); } catch (e) { void e; }`,
+  // &amp; last, or "&amp;lt;" would be decoded twice.
+  decodeEntities: `t = t.replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\\d+);/g, (_, d) => String.fromCodePoint(+d)).replace(/&amp;/g, "&");`,
+  jsonPretty: `try { t = JSON.stringify(JSON.parse(t), null, 2); } catch { /* not JSON: kept as is */ }`,
 };
 
-/** The `clean(t)` helper for the console pipeline, or null when there is nothing to clean. */
-function cleanFn(spec: RequestSpec): string | null {
-  const steps = spec.cleaners.map((c) => `  ${CLEAN_STEP[c]}`);
-  const rx = spec.regex?.trim();
-  if (rx) {
-    const safe = rx.replace(/\//g, '\\/');
-    steps.push(`  const m = t.match(/${safe}/);`, `  return m ? (m[1] ?? m[0]) : "(no match)";`);
-  } else {
-    steps.push(`  return t;`);
+/** Is this a regular expression the snippet can contain? */
+export function isValidRegex(source: string): boolean {
+  try {
+    return new RegExp(source) instanceof RegExp;
+  } catch {
+    return false;
   }
-  if (!spec.cleaners.length && !rx) return null;
-  return `const clean = (t) => {\n${steps.join('\n')}\n}`;
 }
 
-/** The tail `.then(r => r.text()).then(t => console.log(...))`, using clean() when present. */
-function responsePipeline(hasClean: boolean): string {
-  const log = hasClean ? 'clean(t)' : 't.length, t.slice(0, 2000)';
-  return `.then(r => r.text())\n  .then(t => console.log(${log}));`;
+/** The statements that log the response text `t`, indented for a function body. */
+function logBody(spec: RequestSpec): string {
+  const steps = spec.cleaners.map((c) => CLEAN_STEP[c]);
+  if (spec.regex) {
+    // RegExp#source escapes "/" and line breaks for a literal, and leaves existing escapes alone.
+    steps.push(`const m = t.match(/${new RegExp(spec.regex).source}/);`);
+    steps.push(`console.log(m ? (m[1] ?? m[0]) : "(no match)");`);
+  } else {
+    steps.push('console.log(t);');
+  }
+  return steps.length === 1 ? steps[0]! : `\n${steps.map((s) => `    ${s}`).join('\n')}\n  `;
 }
+
+const indent = (s: string) => s.replace(/^(?=.)/gm, '  ');
+
+/** Declarations go in a block, so the snippet can be pasted twice in the same console. */
+const inBlock = (code: string) => `{\n${indent(code)}\n}`;
 
 // --------------------------------------------------------------------------- fetch snippet
 
-function headersObject(spec: RequestSpec, wired: Wire): string {
-  const entries: string[] = [];
-  if (wired.contentType) entries.push(`"Content-Type": ${JSON.stringify(wired.contentType)}`);
-  for (const h of spec.headers)
-    entries.push(`${JSON.stringify(h.key)}: ${JSON.stringify(h.value)}`);
-  return entries.length ? `{ ${entries.join(', ')} }` : '';
-}
-
 /** A browser-console fetch() snippet. Run it from your own target's page, not from here. */
 export function fetchSnippet(spec: RequestSpec): string {
-  const wired = wire(spec);
-  const clean = cleanFn(spec);
-  const pre = clean ? `${clean};\n\n` : '';
-  const pipeline = responsePipeline(clean !== null);
-
   const init: string[] = [];
-  if (spec.method !== 'GET') init.push(`  method: ${JSON.stringify(spec.method)},`);
-  if (spec.credentials) init.push(`  credentials: "include",`);
-  const headers = headersObject(spec, wired);
-  if (headers) init.push(`  headers: ${headers},`);
-
-  if (spec.method === 'GET') {
-    const base = spec.url.trim() || PLACEHOLDER_URL;
-    const sep = base.includes('?') ? '&' : '?';
-    const urlExpr = concatSlot(`${base}${sep}${pairsPrefix(spec)}`, spec);
-    const body = init.length ? `, {\n${init.join('\n')}\n}` : '';
-    return `${pre}fetch(${urlExpr}${body})\n  ${pipeline}`;
+  if (spec.method !== 'GET') init.push(`method: ${JSON.stringify(spec.method)},`);
+  init.push(`credentials: ${spec.credentials ? '"include"' : '"omit"'},`);
+  const headers = browserHeaders(spec);
+  if (headers.length) {
+    const list = headers.map((h) => `${JSON.stringify(h.key)}: ${JSON.stringify(h.value)}`);
+    init.push(`headers: { ${list.join(', ')} },`);
   }
+  const body = bodyExpr(spec);
+  if (body) init.push(`body: ${body},`);
 
-  if (spec.body === 'multipart' && wired.multipart) {
-    const fd = ['const fd = new FormData();'];
-    for (const p of spec.params)
-      fd.push(`fd.append(${JSON.stringify(p.key)}, ${JSON.stringify(p.value)});`);
-    const s = slotJs(spec);
-    fd.push(
-      `fd.append(${JSON.stringify(spec.slot)}, ${s.expr ? s.code : JSON.stringify(s.code)});`,
-    );
-    init.push(`  body: fd,`);
-    return `${pre}${fd.join('\n')}\nfetch(${JSON.stringify(wired.url)}, {\n${init.join('\n')}\n})\n  ${pipeline}`;
-  }
-
-  if (spec.body === 'json') {
-    init.push(`  body: JSON.stringify(${JSON.stringify(jsonObject(spec))}),`);
-  } else {
-    init.push(`  body: ${concatSlot(pairsPrefix(spec), spec)},`);
-  }
-  return `${pre}fetch(${JSON.stringify(wired.url)}, {\n${init.join('\n')}\n})\n  ${pipeline}`;
+  const log = logBody(spec);
+  const then = log.startsWith('\n') ? `(t => {${log}})` : `(t => ${log.replace(/;$/, '')})`;
+  const call = `fetch(${urlExpr(spec)}, {\n${init.map((l) => `  ${l}`).join('\n')}\n})\n  .then(r => r.text())\n  .then${then};`;
+  const fd = formDataLines(spec);
+  return fd.length ? inBlock([...fd, call].join('\n')) : call;
 }
 
 // --------------------------------------------------------------------------- curl command
@@ -265,87 +310,61 @@ export function shellQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-/** The matching curl command. --data-urlencode lets curl encode, so plain values go in verbatim. */
+/**
+ * The matching curl command. With encodeURIComponent, --data-urlencode encodes the plain value, so
+ * the payload stays readable; the other encodings are sent exactly as built. --data-raw and
+ * --form-string never treat a leading "@" or "<" as a file to read, unlike --data and -F.
+ */
 export function curlCommand(spec: RequestSpec): string {
-  const url = spec.url.trim() || PLACEHOLDER_URL;
-  const parts: string[] = ['curl -s'];
-  if (spec.method === 'GET') parts.push('-G');
-  else if (spec.method !== 'POST') parts.push(`-X ${spec.method}`);
-
-  const wired = wire(spec);
-  if (wired.contentType && spec.body !== 'multipart' && spec.method !== 'GET') {
-    parts.push(`-H ${shellQuote(`Content-Type: ${wired.contentType}`)}`);
-  }
-  for (const h of spec.headers) parts.push(`-H ${shellQuote(`${h.key}: ${h.value}`)}`);
-
-  parts.push(shellQuote(url));
+  const parts: string[] = [spec.method === 'GET' ? 'curl -s -G' : 'curl -s'];
+  if (spec.method !== 'GET' && spec.method !== 'POST') parts.push(`-X ${spec.method}`);
+  parts.push(shellQuote(absoluteUrl(targetUrl(spec))));
+  for (const h of allHeaders(spec)) parts.push(`-H ${shellQuote(`${h.key}: ${h.value}`)}`);
 
   if (spec.method !== 'GET' && spec.body === 'json') {
-    parts.push(`--data ${shellQuote(JSON.stringify(jsonObject(spec)))}`);
+    parts.push(`--data-raw ${shellQuote(JSON.stringify(jsonObject(spec)))}`);
   } else if (spec.method !== 'GET' && spec.body === 'multipart') {
-    for (const p of spec.params) parts.push(`-F ${shellQuote(`${p.key}=${p.value}`)}`);
-    parts.push(`-F ${shellQuote(`${spec.slot}=${curlSlotValue(spec)}`)}`);
+    for (const f of wire(spec).multipart ?? [])
+      parts.push(`--form-string ${shellQuote(`${f.key}=${f.value}`)}`);
   } else {
-    for (const p of spec.params)
-      parts.push(`--data-urlencode ${shellQuote(`${p.key}=${p.value}`)}`);
-    parts.push(`--data-urlencode ${shellQuote(`${spec.slot}=${curlSlotValue(spec)}`)}`);
+    const encoded = (key: string, value: string) =>
+      `--data-urlencode ${shellQuote(`${encodeURIComponent(key)}=${value}`)}`;
+    for (const p of spec.params) parts.push(encoded(p.key, p.value));
+    if (spec.slotEncoding === 'component') {
+      parts.push(encoded(spec.slot, spec.slotValue));
+    } else {
+      // In a URL, what the browser would send for the same payload (curl refuses a raw space).
+      const slot = `${encodeURIComponent(spec.slot)}=${encodedSlot(spec)}`;
+      const sent = spec.method === 'GET' ? asRequested(`?${slot}`).slice(1) : slot;
+      parts.push(`--data-raw ${shellQuote(sent)}`);
+    }
   }
 
-  if (spec.credentials) parts.push(`-b ${shellQuote('session=YOUR_COOKIE')}`);
-  // Wrap onto readable lines.
+  const ownCookie = spec.headers.some((h) => h.key.toLowerCase() === 'cookie');
+  if (spec.credentials && !ownCookie) parts.push(`-b ${shellQuote('session=YOUR_COOKIE')}`);
   return parts.join(' \\\n  ');
-}
-
-/** For curl, --data-urlencode encodes for us, so pass the plain payload — except base64, which is
- * a transformed value curl must send as-is. */
-function curlSlotValue(spec: RequestSpec): string {
-  return spec.slotEncoding === 'base64' ? encodeSlot(spec.slotValue, 'base64') : spec.slotValue;
 }
 
 // --------------------------------------------------------------------------- XHR variant
 
 /** An XMLHttpRequest variant, for consoles / contexts where fetch is awkward. */
 export function xhrSnippet(spec: RequestSpec): string {
-  const wired = wire(spec);
-  const clean = cleanFn(spec);
-  const pre = clean ? `${clean};\n\n` : '';
-  const logArg = clean
-    ? 'clean(x.responseText)'
-    : 'x.responseText.length, x.responseText.slice(0, 2000)';
-  const openUrl =
-    spec.method === 'GET'
-      ? concatSlot(
-          `${spec.url.trim() || PLACEHOLDER_URL}${(spec.url.trim() || PLACEHOLDER_URL).includes('?') ? '&' : '?'}${pairsPrefix(spec)}`,
-          spec,
-        )
-      : JSON.stringify(wired.url);
+  const log = logBody(spec);
+  const onload = log.startsWith('\n')
+    ? `x.onload = () => {\n    let t = x.responseText;${log}};`
+    : `x.onload = () => console.log(x.responseText);`;
   const lines = [
+    ...formDataLines(spec),
     `const x = new XMLHttpRequest();`,
-    `x.open(${JSON.stringify(spec.method)}, ${openUrl});`,
+    `x.open(${JSON.stringify(spec.method)}, ${urlExpr(spec)});`,
+    ...(spec.credentials ? [`x.withCredentials = true;`] : []),
+    ...browserHeaders(spec).map(
+      (h) => `x.setRequestHeader(${JSON.stringify(h.key)}, ${JSON.stringify(h.value)});`,
+    ),
+    onload,
+    `x.send(${bodyExpr(spec) ?? ''});`,
   ];
-  if (spec.credentials) lines.push(`x.withCredentials = true;`);
-  if (wired.contentType && spec.method !== 'GET') {
-    lines.push(`x.setRequestHeader("Content-Type", ${JSON.stringify(wired.contentType)});`);
-  }
-  for (const h of spec.headers)
-    lines.push(`x.setRequestHeader(${JSON.stringify(h.key)}, ${JSON.stringify(h.value)});`);
-  lines.push(`x.onload = () => console.log(${logArg});`);
-  const s = slotJs(spec);
-  if (spec.method === 'GET') {
-    lines.push(`x.send();`);
-  } else if (spec.body === 'multipart' && wired.multipart) {
-    lines.unshift(
-      `const fd = new FormData();`,
-      ...spec.params.map((p) => `fd.append(${JSON.stringify(p.key)}, ${JSON.stringify(p.value)});`),
-      `fd.append(${JSON.stringify(spec.slot)}, ${s.expr ? s.code : JSON.stringify(s.code)});`,
-    );
-    lines.push(`x.send(fd);`);
-  } else if (spec.body === 'json') {
-    lines.push(`x.send(${JSON.stringify(wired.body)});`);
-  } else {
-    lines.push(`x.send(${concatSlot(pairsPrefix(spec), spec)});`);
-  }
-  return `${pre}${lines.join('\n')}`;
+  return inBlock(lines.join('\n'));
 }
 
 // --------------------------------------------------------------------------- payload library

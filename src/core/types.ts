@@ -340,6 +340,11 @@ export interface ToolDef<K extends InputKind = InputKind, O extends OptionSpecs 
   options?: O;
   /** Re-run on every keystroke/option change. Default: true for text, false otherwise. */
   live?: boolean;
+  /**
+   * Text tools only: true when these options give a result with an empty input box (a generator, a
+   * cheatsheet). Otherwise the page waits for input and shows nothing. Runs on the page.
+   */
+  runsEmpty?: (options: OptionValues<O>) => boolean;
   examples: Example<OptionValues<O>>[];
   detect?: (sample: Sample) => Detection<OptionValues<O>> | null;
   /**
