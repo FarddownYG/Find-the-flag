@@ -114,8 +114,8 @@ export const CRACKING_GROUPS: CrackingGroup[] = [
         tool: 'cert-inspect',
         input: 'X.509 certificate (PEM/DER)',
         extracts: 'RSA modulus, SPKI, dates',
-        cracks: 'weak key (library, Fermat, small factors)',
-        exports: 'decimal N + factordb command',
+        cracks: 'weak key (known-key library, close primes)',
+        exports: 'decimal N',
       },
       {
         tool: 'rsa',
