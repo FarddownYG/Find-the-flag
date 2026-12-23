@@ -190,13 +190,22 @@ describe('dialect rules (run on MySQL 9.7 and PostgreSQL 16; sqlmap payloads and
 
 describe('commands deliver the payload intact', () => {
   const t: Target = { url: 'https://site.tld/item.php?id=1&cat=2#top', param: 'id', method: 'GET' };
-  const urlOf = (snippet: string) => new URL(JSON.parse(snippet.match(/^fetch\((".*?")[,)]/)![1]!));
+  /** Runs the snippet and catches the request it makes. */
+  const sent = (snippet: string): { url: string; body: string } => {
+    let got = { url: '', body: '' };
+    const spy = (url: string, init: { body?: string }) => {
+      got = { url, body: init.body ?? '' };
+      return new Promise(() => {});
+    };
+    new Function('fetch', snippet)(spy);
+    return got;
+  };
 
   // What a browser really sends: it strips a trailing space and cuts at "#".
   for (const payload of ["admin' -- ", "' OR 1=1 #", 'a%27&b=1+1']) {
     for (const urlEncode of [false, true]) {
       it(`fetch GET ${JSON.stringify(payload)} (URL-encode ${urlEncode})`, () => {
-        const u = urlOf(fetchSnippet(t, payload, { ...noWaf, urlEncode }));
+        const u = new URL(sent(fetchSnippet(t, payload, { ...noWaf, urlEncode })).url);
         expect(u.searchParams.getAll('id')).toEqual([payload]);
         expect(u.searchParams.get('cat')).toBe('2');
       });
@@ -205,16 +214,15 @@ describe('commands deliver the payload intact', () => {
 
   it('fetch POST keeps the payload in one parameter', () => {
     const f = fetchSnippet({ ...t, method: 'POST' }, "' OR 1=1 && 'a'='a", noWaf);
-    const body = JSON.parse(f.match(/body: (".*"),/)![1]!) as string;
-    expect([...new URLSearchParams(body)]).toEqual([['id', "' OR 1=1 && 'a'='a"]]);
+    expect([...new URLSearchParams(sent(f).body)]).toEqual([['id', "' OR 1=1 && 'a'='a"]]);
   });
 
   it('curl keeps the other parameters and carries the %bf byte', () => {
-    expect(curlCommand(t, 'x', noWaf)).toBe(
-      "curl -s -G 'https://site.tld/item.php?cat=2' --data-urlencode 'id=x'",
-    );
+    const plain = curlCommand(t, 'x', noWaf);
+    expect(plain).toContain("curl -s -G \\\n  'https://site.tld/item.php?cat=2' \\\n");
+    expect(plain).toContain("--data-urlencode 'id=x'");
     const bf = curlCommand(t, "' OR 1=1 -- ", { ...noWaf, bfPrefix: true });
-    expect(bf).toContain("--data 'id=%bf%27%20OR");
+    expect(bf).toContain("--data-raw 'id=%bf%27%20OR");
   });
 
   it('sqlmap: no unquoted space in --dbms, no second "?"', () => {
