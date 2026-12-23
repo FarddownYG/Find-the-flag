@@ -80,7 +80,9 @@
           // Told at once: a payload that navigates this frame away leaves no later report.
           try {
             window.parent.postMessage({ ftf: 'xss-sandbox-fired' }, '*');
-          } catch (e) {}
+          } catch (e) {
+            /* The payload may have replaced or frozen this built-in: the harness goes on without it. */
+          }
         }
 
         function onViolation(e) {
@@ -116,7 +118,9 @@
             signal('network');
             return new Promise(function () {});
           };
-        } catch (e) {}
+        } catch (e) {
+          /* The payload may have replaced or frozen this built-in: the harness goes on without it. */
+        }
         try {
           var RealXHR = window.XMLHttpRequest;
           window.XMLHttpRequest = function () {
@@ -138,14 +142,18 @@
             };
           };
           void RealXHR;
-        } catch (e) {}
+        } catch (e) {
+          /* The payload may have replaced or frozen this built-in: the harness goes on without it. */
+        }
         try {
           navigator.sendBeacon = function (u, data) {
             record('sendBeacon', String(u) + (data ? ' ' + data : ''));
             signal('network');
             return true;
           };
-        } catch (e) {}
+        } catch (e) {
+          /* The payload may have replaced or frozen this built-in: the harness goes on without it. */
+        }
         try {
           window.WebSocket = function (u) {
             record('WebSocket', String(u));
@@ -156,27 +164,35 @@
               addEventListener: function () {},
             };
           };
-        } catch (e) {}
+        } catch (e) {
+          /* The payload may have replaced or frozen this built-in: the harness goes on without it. */
+        }
         try {
           window.EventSource = function (u) {
             record('EventSource', String(u));
             signal('network');
             return { close: function () {}, addEventListener: function () {} };
           };
-        } catch (e) {}
+        } catch (e) {
+          /* The payload may have replaced or frozen this built-in: the harness goes on without it. */
+        }
         try {
           window.open = function (u) {
             record('window.open', String(u));
             signal('network');
             return null;
           };
-        } catch (e) {}
+        } catch (e) {
+          /* The payload may have replaced or frozen this built-in: the harness goes on without it. */
+        }
         try {
           HTMLFormElement.prototype.submit = function () {
             record('form.submit', String(this.action));
             signal('network');
           };
-        } catch (e) {}
+        } catch (e) {
+          /* The payload may have replaced or frozen this built-in: the harness goes on without it. */
+        }
         // No CSP directive covers WebRTC in today's browsers: a STUN/TURN lookup would really leave
         // the machine, so the constructor itself is taken away (markup() does it in child frames).
         ['RTCPeerConnection', 'webkitRTCPeerConnection'].forEach(function (name) {
@@ -188,13 +204,17 @@
                 var servers = '';
                 try {
                   servers = JSON.stringify((config && config.iceServers) || []);
-                } catch (e) {}
+                } catch (e) {
+                  /* The payload may have replaced or frozen this built-in: the harness goes on without it. */
+                }
                 record('RTCPeerConnection', servers);
                 signal('network');
                 throw new Error('Blocked by the sandbox: RTCPeerConnection');
               },
             });
-          } catch (e) {}
+          } catch (e) {
+            /* The payload may have replaced or frozen this built-in: the harness goes on without it. */
+          }
         });
         // new Image().src = "…" is the classic cookie-exfil vector: capture the src.
         window.Image = function () {
@@ -218,7 +238,9 @@
               signal(name + (msg === undefined ? '' : ':' + String(msg)));
               return name === 'confirm' ? true : name === 'prompt' ? '' : undefined;
             };
-          } catch (e) {}
+          } catch (e) {
+            /* The payload may have replaced or frozen this built-in: the harness goes on without it. */
+          }
         });
 
         // Explicit hook the tool's own demo payloads can call to prove execution unambiguously.
@@ -236,7 +258,9 @@
             },
             set: function () {},
           });
-        } catch (e) {}
+        } catch (e) {
+          /* The payload may have replaced or frozen this built-in: the harness goes on without it. */
+        }
 
         // 3. Run the payload on request from the parent (our embedder only).
         var IN_FRAME =
@@ -293,7 +317,9 @@
               },
               '*',
             );
-          } catch (e) {}
+          } catch (e) {
+            /* The payload may have replaced or frozen this built-in: the harness goes on without it. */
+          }
         }
 
         var ran = false;
@@ -321,7 +347,9 @@
         // Tell the parent we are ready for a payload.
         try {
           window.parent.postMessage({ ftf: 'xss-sandbox-ready' }, '*');
-        } catch (e) {}
+        } catch (e) {
+          /* The payload may have replaced or frozen this built-in: the harness goes on without it. */
+        }
       })();
     </script>
   </body>
