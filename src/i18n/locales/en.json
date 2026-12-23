@@ -11743,7 +11743,7 @@
   "ui.xss.noAttempts": "The payload made no network or exfiltration attempt.",
   "ui.xss.notExecuted": "No script execution observed (the payload rendered as inert HTML here).",
   "ui.xss.nothingSent": "Nothing was sent. The sandbox has a null origin (it cannot read this site's cookies) and a Content-Security-Policy that blocks every network destination.",
-  "ui.xss.notice": "Runs in an isolated iframe on this page (null origin, strict CSP). Nothing leaves your browser.",
+  "ui.xss.notice": "Runs in an isolated iframe on this page (null origin, strict CSP). No data leaves your browser. If the payload redirects, the browser may still open an empty connection to that site, which sees your IP address.",
   "ui.xss.render": "Sandbox render",
   "ui.xss.run": "Run in the sandbox",
   "ui.xss.running": "Running…",

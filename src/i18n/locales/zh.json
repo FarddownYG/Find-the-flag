@@ -11384,7 +11384,7 @@
   "ui.xss.noAttempts": "载荷未进行任何网络或外泄尝试。",
   "ui.xss.notExecuted": "未观察到脚本执行（载荷在此仅作为惰性 HTML 渲染）。",
   "ui.xss.nothingSent": "没有发送任何内容。沙箱具有 null 来源（无法读取本站 cookie），并有一个阻止所有网络目标的 Content-Security-Policy。",
-  "ui.xss.notice": "在本页的隔离 iframe 中运行（null 来源，严格 CSP）。没有任何内容离开你的浏览器。",
+  "ui.xss.notice": "在本页的隔离 iframe 中运行（null 来源，严格 CSP）。没有任何数据离开你的浏览器。如果载荷发起跳转，浏览器仍可能向该网站建立一个空连接，对方会看到你的 IP 地址。",
   "ui.xss.render": "沙箱渲染",
   "ui.xss.run": "在沙箱中运行",
   "ui.xss.running": "运行中…",

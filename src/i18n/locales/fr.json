@@ -11743,7 +11743,7 @@
   "ui.xss.noAttempts": "La charge n’a fait aucune tentative réseau ou d’exfiltration.",
   "ui.xss.notExecuted": "Aucune exécution de script observée (la charge a été rendue comme du HTML inerte ici).",
   "ui.xss.nothingSent": "Rien n’a été envoyé. Le bac à sable a une origine nulle (il ne peut pas lire les cookies de ce site) et une Content-Security-Policy qui bloque toute destination réseau.",
-  "ui.xss.notice": "S’exécute dans une iframe isolée sur cette page (origine nulle, CSP stricte). Rien ne quitte votre navigateur.",
+  "ui.xss.notice": "S’exécute dans une iframe isolée sur cette page (origine nulle, CSP stricte). Aucune donnée ne quitte votre navigateur. Si la charge redirige, le navigateur peut tout de même ouvrir une connexion vide vers ce site, qui voit alors votre adresse IP.",
   "ui.xss.render": "Rendu du bac à sable",
   "ui.xss.run": "Exécuter dans le bac à sable",
   "ui.xss.running": "Exécution…",
