@@ -98,16 +98,16 @@ export function findStrings(
   all.sort((a, c) => a.offset - c.offset || c.end - a.end);
   // The same bytes can read as UTF-16LE at one alignment and UTF-16BE at the other: keep whichever
   // reading is longer. Between NULs both fit equally (wide strings in an exe follow each other):
-  // then the one on an even offset, where compilers put 16-bit characters.
+  // then the one on an even offset, where compilers put 16-bit characters. With text right around
+  // it, the other alignment is as long but shifted ("lag{…}x" for "flag{…}"): the first one stays.
   // Sharing one byte is no conflict: an ASCII string swallows the first letter of wide text
   // written right behind it.
   const kept: FoundString[] = [];
   for (const f of all) {
     const last = kept[kept.length - 1];
     if (last && f.offset < last.end - 1) {
-      const better = f.text.length - last.text.length;
-      if (better > 0 || (better === 0 && odd(last.offset) && !odd(f.offset)))
-        kept[kept.length - 1] = f;
+      const realigned = f.text === last.text && odd(last.offset) && !odd(f.offset);
+      if (f.text.length > last.text.length || realigned) kept[kept.length - 1] = f;
       continue;
     }
     kept.push(f);

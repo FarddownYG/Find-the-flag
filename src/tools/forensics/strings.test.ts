@@ -49,6 +49,11 @@ describe('strings: scanning', () => {
     ]);
   });
 
+  it('keeps a wide flag at an odd offset with text on both sides', () => {
+    const data = concatBytes(utf8Encode('abcde'), wide('flag{w}'), utf8Encode('xyz'));
+    expect(findStrings(data, 4).map((f) => f.text)).toContain('flag{w}');
+  });
+
   it('finds ASCII and UTF-16 strings at their exact offsets', () => {
     const found = findStrings(bin, 4);
     expect(found.map((f) => [f.offset, f.encoding, f.text])).toEqual([
