@@ -586,12 +586,18 @@ export function renderTool(
     const text = optionHint(tool, key, spec);
     if (!text) return null;
     // A popover rather than a title alone: a tooltip never shows on touch or from the keyboard.
+    const tip = h(
+      'span',
+      { class: 'opt-tip', popover: 'auto', id: `hint-${tool.id}-${key}` },
+      text,
+    );
+    // The text is the button's description, not its name: as a name it would be taken for the
+    // choices it talks about.
     const button = h(
       'button',
-      { type: 'button', class: 'opt-hint', title: text, 'aria-label': text },
+      { type: 'button', class: 'opt-hint', title: text, 'aria-describedby': tip.id },
       '?',
     );
-    const tip = h('span', { class: 'opt-tip', popover: 'auto' }, text);
     tip.addEventListener('toggle', () => {
       const at = button.getBoundingClientRect();
       const left = Math.min(at.left, document.documentElement.clientWidth - tip.offsetWidth - 8);
