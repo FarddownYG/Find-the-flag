@@ -86,6 +86,12 @@ options: {
 Choices can be plain strings or `{ value, label }` when the label should be friendlier.
 In examples, a file option takes a sample name: `options: { other: { sample: 'b.png' } }`.
 
+### Tools that need no input
+
+The page runs nothing while the input box is empty. A text tool whose options are enough (a payload
+generator, a cheatsheet) must say so with `runsEmpty: (options) => boolean`, or it stays blank. The
+registry refuses an example with an empty input when `runsEmpty` is missing.
+
 ### Symbol keyboard
 
 A text tool whose input is a picture alphabet (Pigpen, semaphore, Braille...) can add
